@@ -3,6 +3,7 @@ package assets
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
@@ -25,11 +26,14 @@ func TestImageAnalyzerDeploymentFromConfig_Basic(t *testing.T) {
 	imageUri := "quay.io/crowdstrike/falcon-iar:latest"
 	imagePullPolicy := corev1.PullIfNotPresent
 
-	dep := ImageAnalyzerDeploymentFromConfig(
+	dep, err := ImageAnalyzerDeploymentFromConfig(
 		name, namespace, component, imageUri, imagePullPolicy,
 		nil, "fcg-iar-sa", "fcg-iar-config", "fcg-iar-tls",
 		falconv1alpha1.FalconClusterGuardImageAnalyzerSpec{},
 	)
+	if err != nil {
+		t.Fatalf("ImageAnalyzerDeploymentFromConfig() error: %v", err)
+	}
 
 	if dep == nil {
 		t.Fatal("expected non-nil Deployment")
@@ -68,11 +72,14 @@ func TestImageAnalyzerDeploymentFromConfig_Basic(t *testing.T) {
 }
 
 func TestImageAnalyzerDeploymentFromConfig_DefaultVolumeSize(t *testing.T) {
-	dep := ImageAnalyzerDeploymentFromConfig(
+	dep, err := ImageAnalyzerDeploymentFromConfig(
 		"n", "ns", "c", "img", corev1.PullAlways,
 		nil, "sa", "cm", "tls",
 		falconv1alpha1.FalconClusterGuardImageAnalyzerSpec{},
 	)
+	if err != nil {
+		t.Fatalf("ImageAnalyzerDeploymentFromConfig() error: %v", err)
+	}
 
 	var tmpVol *corev1.Volume
 	for i := range dep.Spec.Template.Spec.Volumes {
@@ -93,11 +100,14 @@ func TestImageAnalyzerDeploymentFromConfig_DefaultVolumeSize(t *testing.T) {
 }
 
 func TestImageAnalyzerDeploymentFromConfig_CustomVolumeSize(t *testing.T) {
-	dep := ImageAnalyzerDeploymentFromConfig(
+	dep, err := ImageAnalyzerDeploymentFromConfig(
 		"n", "ns", "c", "img", corev1.PullAlways,
 		nil, "sa", "cm", "tls",
 		falconv1alpha1.FalconClusterGuardImageAnalyzerSpec{VolumeSizeLimit: "50Gi"},
 	)
+	if err != nil {
+		t.Fatalf("ImageAnalyzerDeploymentFromConfig() error: %v", err)
+	}
 
 	for _, vol := range dep.Spec.Template.Spec.Volumes {
 		if vol.Name == "tmp-volume" {
@@ -110,12 +120,29 @@ func TestImageAnalyzerDeploymentFromConfig_CustomVolumeSize(t *testing.T) {
 	t.Fatal("tmp-volume not found")
 }
 
+func TestImageAnalyzerDeploymentFromConfig_InvalidVolumeSize(t *testing.T) {
+	_, err := ImageAnalyzerDeploymentFromConfig(
+		"n", "ns", "c", "img", corev1.PullAlways,
+		nil, "sa", "cm", "tls",
+		falconv1alpha1.FalconClusterGuardImageAnalyzerSpec{VolumeSizeLimit: "big"},
+	)
+	if err == nil {
+		t.Fatal("expected error for invalid sizeLimit, got nil")
+	}
+	if !strings.Contains(err.Error(), "imageAnalyzer.sizeLimit") {
+		t.Errorf("error should name the field, got %q", err)
+	}
+}
+
 func TestImageAnalyzerDeploymentFromConfig_AzureConfigVolume(t *testing.T) {
-	dep := ImageAnalyzerDeploymentFromConfig(
+	dep, err := ImageAnalyzerDeploymentFromConfig(
 		"n", "ns", "c", "img", corev1.PullAlways,
 		nil, "sa", "cm", "tls",
 		falconv1alpha1.FalconClusterGuardImageAnalyzerSpec{AzureConfigPath: "/etc/kubernetes/azure.json"},
 	)
+	if err != nil {
+		t.Fatalf("ImageAnalyzerDeploymentFromConfig() error: %v", err)
+	}
 
 	foundVol := false
 	for _, vol := range dep.Spec.Template.Spec.Volumes {
@@ -144,11 +171,14 @@ func TestImageAnalyzerDeploymentFromConfig_AzureConfigVolume(t *testing.T) {
 }
 
 func TestImageAnalyzerDeploymentFromConfig_NoAzureVolumeWhenPathEmpty(t *testing.T) {
-	dep := ImageAnalyzerDeploymentFromConfig(
+	dep, err := ImageAnalyzerDeploymentFromConfig(
 		"n", "ns", "c", "img", corev1.PullAlways,
 		nil, "sa", "cm", "tls",
 		falconv1alpha1.FalconClusterGuardImageAnalyzerSpec{},
 	)
+	if err != nil {
+		t.Fatalf("ImageAnalyzerDeploymentFromConfig() error: %v", err)
+	}
 
 	for _, vol := range dep.Spec.Template.Spec.Volumes {
 		if vol.Name == "azure-config" {
@@ -160,7 +190,7 @@ func TestImageAnalyzerDeploymentFromConfig_NoAzureVolumeWhenPathEmpty(t *testing
 func TestImageAnalyzerDeploymentFromConfig_RollingUpdateStrategy(t *testing.T) {
 	maxSurge := intstr.FromInt(2)
 	maxUnavailable := intstr.FromInt(1)
-	dep := ImageAnalyzerDeploymentFromConfig(
+	dep, err := ImageAnalyzerDeploymentFromConfig(
 		"n", "ns", "c", "img", corev1.PullAlways,
 		nil, "sa", "cm", "tls",
 		falconv1alpha1.FalconClusterGuardImageAnalyzerSpec{
@@ -172,6 +202,9 @@ func TestImageAnalyzerDeploymentFromConfig_RollingUpdateStrategy(t *testing.T) {
 			},
 		},
 	)
+	if err != nil {
+		t.Fatalf("ImageAnalyzerDeploymentFromConfig() error: %v", err)
+	}
 
 	strategy := dep.Spec.Strategy
 	if strategy.Type != appsv1.RollingUpdateDeploymentStrategyType {
@@ -194,11 +227,14 @@ func TestImageAnalyzerDeploymentFromConfig_Resources(t *testing.T) {
 			corev1.ResourceCPU: resource.MustParse("100m"),
 		},
 	}
-	dep := ImageAnalyzerDeploymentFromConfig(
+	dep, err := ImageAnalyzerDeploymentFromConfig(
 		"n", "ns", "c", "img", corev1.PullAlways,
 		nil, "sa", "cm", "tls",
 		falconv1alpha1.FalconClusterGuardImageAnalyzerSpec{Resources: &res},
 	)
+	if err != nil {
+		t.Fatalf("ImageAnalyzerDeploymentFromConfig() error: %v", err)
+	}
 
 	got := dep.Spec.Template.Spec.Containers[0].Resources
 	if got.Requests[corev1.ResourceCPU] != res.Requests[corev1.ResourceCPU] {

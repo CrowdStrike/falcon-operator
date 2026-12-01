@@ -2,17 +2,28 @@ package node_sensor
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	"github.com/crowdstrike/falcon-operator/internal/controller/components"
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
+
+func mustDaemonSet(t *testing.T, n *NodeSensor) *appsv1.DaemonSet {
+	t.Helper()
+	ds, err := n.daemonSet()
+	if err != nil {
+		t.Fatalf("daemonSet() error: %v", err)
+	}
+	return ds
+}
 
 func TestClusterGuardSensorDaemonSetReturnsDS(t *testing.T) {
 	expectedName := "falcon-sensor"
@@ -25,7 +36,7 @@ func TestClusterGuardSensorDaemonSetReturnsDS(t *testing.T) {
 	}
 
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 
 	if ds.Name != expectedName {
 		t.Errorf("expected name %q, got %q", expectedName, ds.Name)
@@ -70,7 +81,7 @@ func TestClusterGuardSensorDaemonSetDefaultTerminationGracePeriod(t *testing.T) 
 	}
 
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 
 	if ds.Spec.Template.Spec.TerminationGracePeriodSeconds == nil {
 		t.Fatal("expected non-nil TerminationGracePeriodSeconds")
@@ -118,7 +129,7 @@ func TestDsResourcesNonBpfBackendReturnsEmpty(t *testing.T) {
 		},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 	resources := ds.Spec.Template.Spec.Containers[0].Resources
 	if len(resources.Limits) != 0 || len(resources.Requests) != 0 {
 		t.Errorf("expected empty resources for non-bpf backend, got limits=%v requests=%v",
@@ -135,7 +146,7 @@ func TestDsResourcesEmptyBackendReturnsEmpty(t *testing.T) {
 		NodeSensor: falconv1alpha1.FalconClusterGuardNodeSpec{},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 	resources := ds.Spec.Template.Spec.Containers[0].Resources
 	if len(resources.Limits) != 0 || len(resources.Requests) != 0 {
 		t.Errorf("expected empty resources when backend is empty, got limits=%v requests=%v",
@@ -154,7 +165,7 @@ func TestDsResourcesBpfNoGKENoUserResourcesReturnsEmpty(t *testing.T) {
 		},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 	resources := ds.Spec.Template.Spec.Containers[0].Resources
 	if len(resources.Limits) != 0 || len(resources.Requests) != 0 {
 		t.Errorf("expected empty resources for bpf without GKE or user resources, got limits=%v requests=%v",
@@ -175,7 +186,7 @@ func TestDsResourcesBpfGKEEnabledSetsDefaults(t *testing.T) {
 		},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 	resources := ds.Spec.Template.Spec.Containers[0].Resources
 
 	wantCPU := resource.MustParse("750m")
@@ -216,7 +227,7 @@ func TestDsResourcesBpfUserResourcesOverrideGKEDefaults(t *testing.T) {
 		},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 	resources := ds.Spec.Template.Spec.Containers[0].Resources
 
 	wantLimitCPU := resource.MustParse("1")
@@ -253,7 +264,7 @@ func TestDsResourcesBpfUserResourcesWithoutGKE(t *testing.T) {
 		},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 	resources := ds.Spec.Template.Spec.Containers[0].Resources
 
 	if _, ok := resources.Limits[corev1.ResourceCPU]; !ok {
@@ -293,7 +304,7 @@ func TestDsResourcesBpfPartialUserOverride(t *testing.T) {
 		},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 	resources := ds.Spec.Template.Spec.Containers[0].Resources
 
 	wantCPU := resource.MustParse("2")
@@ -304,6 +315,25 @@ func TestDsResourcesBpfPartialUserOverride(t *testing.T) {
 	}
 	if got := resources.Limits[corev1.ResourceMemory]; got.Cmp(wantMem) != 0 {
 		t.Errorf("non-overridden memory limit should be GKE default: want %s, got %s", wantMem.String(), got.String())
+	}
+}
+
+func TestDsResourcesInvalidQuantityReturnsError(t *testing.T) {
+	cfg := Config{
+		NodeSensor: falconv1alpha1.FalconClusterGuardNodeSpec{
+			Backend: "bpf",
+			SensorResources: falconv1alpha1.FalconClusterGuardResources{
+				Requests: falconv1alpha1.FalconClusterGuardResourceList{Memory: "500MiMi"},
+			},
+		},
+	}
+	n := New(nil, cfg)
+	_, err := n.daemonSet()
+	if err == nil {
+		t.Fatal("expected error for invalid memory request, got nil")
+	}
+	if !strings.Contains(err.Error(), "nodeSensor.resources.requests.memory") {
+		t.Errorf("error should name the field, got %q", err)
 	}
 }
 
@@ -341,7 +371,7 @@ func TestClusterGuardSensorDaemonSetVolumesAndMounts(t *testing.T) {
 				},
 				ClusterGuardControllerEnabled: tt.controllerEnabled,
 			})
-			podSpec := n.daemonSet().Spec.Template.Spec
+			podSpec := mustDaemonSet(t, n).Spec.Template.Spec
 
 			var volumes, initMounts, mainMounts []string
 			for _, v := range podSpec.Volumes {
@@ -375,7 +405,7 @@ func TestNodeSensorConfigMapName(t *testing.T) {
 		NodeSensor: falconv1alpha1.FalconClusterGuardNodeSpec{},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 
 	expectedCM := "falcon-sensor-config"
 	found := false
@@ -401,7 +431,7 @@ func TestNodeSensorConfigMapNameGKEMatchesCreatedConfigMap(t *testing.T) {
 		},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 	cmName := n.configMap().Name
 
 	found := false
@@ -424,7 +454,7 @@ func TestNodeSensorConfigMapAPIServiceNameIncludesNamespace(t *testing.T) {
 		},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 
 	expectedAPIServiceName := pkgcommon.ClusterGuardAPIServiceName + "." + namespace + ".svc"
 
@@ -457,7 +487,7 @@ func TestNodeSensorDaemonSetMainContainerHasHostIP(t *testing.T) {
 		},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 
 	found := false
 	for _, env := range ds.Spec.Template.Spec.Containers[0].Env {
@@ -778,7 +808,7 @@ func TestSensorCapabilitiesAppearsInDaemonSetContainers(t *testing.T) {
 		NodeSensor: falconv1alpha1.FalconClusterGuardNodeSpec{GKE: falconv1alpha1.FalconClusterGuardAutoPilot{Enabled: &gkeEnabled}},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 
 	mainCtx := ds.Spec.Template.Spec.Containers[0]
 	if mainCtx.SecurityContext == nil || mainCtx.SecurityContext.Capabilities == nil {
@@ -950,7 +980,7 @@ func TestDSManageAutoPilotLabelsAppearsInDaemonSetPodTemplate(t *testing.T) {
 		},
 	}
 	n := New(nil, cfg)
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 
 	podLabels := ds.Spec.Template.ObjectMeta.Labels
 	expectedVal := pkgcommon.GKEAutoPilotDeployDSAllowlistPrefix + "-" + version
@@ -1015,7 +1045,7 @@ func TestProxyServiceSelectorMatchesNodeSensorPods(t *testing.T) {
 	n := New(nil, Config{BaseConfig: components.BaseConfig{InstallNamespace: "falcon-clusterguard"}})
 	selector := labels.SelectorFromSet(n.proxyService().Spec.Selector)
 
-	if podLabels := n.daemonSet().Spec.Template.Labels; !selector.Matches(labels.Set(podLabels)) {
+	if podLabels := mustDaemonSet(t, n).Spec.Template.Labels; !selector.Matches(labels.Set(podLabels)) {
 		t.Errorf("proxy Service selector %v does not match node sensor pod labels %v", selector, podLabels)
 	}
 	if podLabels := n.cleanupDaemonSet().Spec.Template.Labels; selector.Matches(labels.Set(podLabels)) {
@@ -1025,7 +1055,7 @@ func TestProxyServiceSelectorMatchesNodeSensorPods(t *testing.T) {
 
 func TestDaemonSetSelectorsMatchOnlyTheirOwnPods(t *testing.T) {
 	n := New(nil, Config{BaseConfig: components.BaseConfig{InstallNamespace: "falcon-clusterguard"}})
-	sensor, cleanup := n.daemonSet(), n.cleanupDaemonSet()
+	sensor, cleanup := mustDaemonSet(t, n), n.cleanupDaemonSet()
 	sensorSel := labels.SelectorFromSet(sensor.Spec.Selector.MatchLabels)
 	cleanupSel := labels.SelectorFromSet(cleanup.Spec.Selector.MatchLabels)
 	sensorPods, cleanupPods := labels.Set(sensor.Spec.Template.Labels), labels.Set(cleanup.Spec.Template.Labels)
@@ -1062,7 +1092,7 @@ func TestDaemonSetProxyDisabledByDefaultNoPortOrVolume(t *testing.T) {
 		InstallNamespace: "falcon-clusterguard",
 		Image:            "quay.io/crowdstrike/falcon-sensor:latest",
 	}})
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 
 	for _, p := range ds.Spec.Template.Spec.Containers[0].Ports {
 		if p.Name == pkgcommon.ClusterGuardProxyPortName {
@@ -1098,7 +1128,7 @@ func TestDaemonSetProxyEnabledAddsPortVolumeMount(t *testing.T) {
 			},
 		},
 	})
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 
 	// Container port
 	foundPort := false
@@ -1176,7 +1206,7 @@ func TestDaemonSetProxyEnabledCustomTLSSecretName(t *testing.T) {
 			},
 		},
 	})
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 
 	for _, v := range ds.Spec.Template.Spec.Volumes {
 		if v.Name == pkgcommon.ClusterGuardProxyTLSVolumeName {
@@ -1196,7 +1226,7 @@ func TestDaemonSetNilDNSConfigNotApplied(t *testing.T) {
 		InstallNamespace: "falcon-clusterguard",
 		Image:            "quay.io/crowdstrike/falcon-sensor:latest",
 	}})
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 
 	if ds.Spec.Template.Spec.DNSConfig != nil {
 		t.Error("expected nil DNSConfig when not configured")
@@ -1208,7 +1238,7 @@ func TestNodeSensorResourcesHaveHelmAppLabels(t *testing.T) {
 		Request:          ctrl.Request{NamespacedName: types.NamespacedName{Name: "my-fcg"}},
 		InstallNamespace: "falcon-clusterguard",
 	}})
-	ds := n.daemonSet()
+	ds := mustDaemonSet(t, n)
 	cleanup := n.cleanupDaemonSet()
 
 	// installGuardTarget is empty where the install guard label must be absent. The cleanup DaemonSet must stay
@@ -1258,7 +1288,7 @@ func TestClusterGuardSensorDaemonSetInstallGuardStateVolume(t *testing.T) {
 		},
 		ClusterGuardControllerEnabled: true,
 	})
-	podSpec := n.daemonSet().Spec.Template.Spec
+	podSpec := mustDaemonSet(t, n).Spec.Template.Spec
 
 	var vol *corev1.Volume
 	for i := range podSpec.Volumes {

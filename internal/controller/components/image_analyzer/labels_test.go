@@ -25,7 +25,10 @@ func TestImageAnalyzerResourcesHaveHelmAppLabels(t *testing.T) {
 		pkgcommon.KubernetesComponentKey: "iar",
 	}
 
-	dep := ia.deployment()
+	dep, err := ia.deployment()
+	if err != nil {
+		t.Fatalf("deployment() error: %v", err)
+	}
 	cm, err := ia.buildConfigMap()
 	if err != nil {
 		t.Fatalf("buildConfigMap returned error: %v", err)

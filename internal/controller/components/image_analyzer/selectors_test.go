@@ -9,7 +9,10 @@ import (
 
 func TestSelectorsMatchImageAnalyzerPods(t *testing.T) {
 	ia := New(nil, Config{BaseConfig: components.BaseConfig{InstallNamespace: "falcon-clusterguard"}})
-	dep := ia.deployment()
+	dep, err := ia.deployment()
+	if err != nil {
+		t.Fatalf("deployment() error: %v", err)
+	}
 	podLabels := labels.Set(dep.Spec.Template.Labels)
 
 	selectors := map[string]map[string]string{

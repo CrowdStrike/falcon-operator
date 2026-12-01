@@ -41,7 +41,7 @@ func controllerTLSVolumes(defaultMode *int32) []corev1.Volume {
 }
 
 // daemonSet builds the DaemonSet for the FalconClusterGuard node sensor.
-func (n *NodeSensor) daemonSet() *appsv1.DaemonSet {
+func (n *NodeSensor) daemonSet() (*appsv1.DaemonSet, error) {
 	namespace := n.cfg.InstallNamespace
 	nodeSpec := n.cfg.NodeSensor
 
@@ -91,7 +91,10 @@ func (n *NodeSensor) daemonSet() *appsv1.DaemonSet {
 		}
 	}
 
-	containerResources := n.dsResources()
+	containerResources, err := n.dsResources()
+	if err != nil {
+		return nil, err
+	}
 
 	apiServiceName := pkgcommon.ClusterGuardAPIServiceName + "." + namespace + ".svc"
 
@@ -257,7 +260,7 @@ func (n *NodeSensor) daemonSet() *appsv1.DaemonSet {
 				Spec: podSpec,
 			},
 		},
-	}
+	}, nil
 }
 
 // cleanupDaemonSet builds the cleanup DaemonSet that removes
@@ -441,52 +444,63 @@ func (n *NodeSensor) initContainerResources() corev1.ResourceRequirements {
 }
 
 // dsResources returns resource requirements for the main container
-func (n *NodeSensor) dsResources() corev1.ResourceRequirements {
+func (n *NodeSensor) dsResources() (corev1.ResourceRequirements, error) {
 	nodeSpec := n.cfg.NodeSensor
-	if nodeSpec.Backend == "bpf" {
-		limitResources := corev1.ResourceList{}
-		requestsResources := corev1.ResourceList{}
+	if nodeSpec.Backend != "bpf" {
+		return corev1.ResourceRequirements{}, nil
+	}
 
-		// Set GKE defaults if enabled
-		if nodeSpec.GKE.Enabled != nil && *nodeSpec.GKE.Enabled {
-			limitResources = corev1.ResourceList{
-				corev1.ResourceCPU:              resource.MustParse("750m"),
-				corev1.ResourceMemory:           resource.MustParse("1.5Gi"),
-				corev1.ResourceEphemeralStorage: resource.MustParse("100Mi"),
-			}
-			requestsResources = corev1.ResourceList{
-				corev1.ResourceCPU:              resource.MustParse("750m"),
-				corev1.ResourceMemory:           resource.MustParse("1.5Gi"),
-				corev1.ResourceEphemeralStorage: resource.MustParse("100Mi"),
-			}
-		}
+	limitResources := corev1.ResourceList{}
+	requestsResources := corev1.ResourceList{}
 
-		// Override with user-specified values
-		if nodeSpec.SensorResources.Limits.CPU != "" {
-			limitResources[corev1.ResourceCPU] = resource.MustParse(nodeSpec.SensorResources.Limits.CPU)
+	// Set GKE defaults if enabled
+	if nodeSpec.GKE.Enabled != nil && *nodeSpec.GKE.Enabled {
+		limitResources = corev1.ResourceList{
+			corev1.ResourceCPU:              resource.MustParse("750m"),
+			corev1.ResourceMemory:           resource.MustParse("1.5Gi"),
+			corev1.ResourceEphemeralStorage: resource.MustParse("100Mi"),
 		}
-		if nodeSpec.SensorResources.Limits.Memory != "" {
-			limitResources[corev1.ResourceMemory] = resource.MustParse(nodeSpec.SensorResources.Limits.Memory)
-		}
-		if nodeSpec.SensorResources.Limits.EphemeralStorage != "" {
-			limitResources[corev1.ResourceEphemeralStorage] = resource.MustParse(nodeSpec.SensorResources.Limits.EphemeralStorage)
-		}
-		if nodeSpec.SensorResources.Requests.CPU != "" {
-			requestsResources[corev1.ResourceCPU] = resource.MustParse(nodeSpec.SensorResources.Requests.CPU)
-		}
-		if nodeSpec.SensorResources.Requests.Memory != "" {
-			requestsResources[corev1.ResourceMemory] = resource.MustParse(nodeSpec.SensorResources.Requests.Memory)
-		}
-		if nodeSpec.SensorResources.Requests.EphemeralStorage != "" {
-			requestsResources[corev1.ResourceEphemeralStorage] = resource.MustParse(nodeSpec.SensorResources.Requests.EphemeralStorage)
-		}
-
-		return corev1.ResourceRequirements{
-			Limits:   limitResources,
-			Requests: requestsResources,
+		requestsResources = corev1.ResourceList{
+			corev1.ResourceCPU:              resource.MustParse("750m"),
+			corev1.ResourceMemory:           resource.MustParse("1.5Gi"),
+			corev1.ResourceEphemeralStorage: resource.MustParse("100Mi"),
 		}
 	}
-	return corev1.ResourceRequirements{}
+
+	// Override with user-specified values
+	if err := setQuantities(limitResources, "nodeSensor.resources.limits", nodeSpec.SensorResources.Limits); err != nil {
+		return corev1.ResourceRequirements{}, err
+	}
+	if err := setQuantities(requestsResources, "nodeSensor.resources.requests", nodeSpec.SensorResources.Requests); err != nil {
+		return corev1.ResourceRequirements{}, err
+	}
+
+	return corev1.ResourceRequirements{
+		Limits:   limitResources,
+		Requests: requestsResources,
+	}, nil
+}
+
+// setQuantities parses each value set in values into list, naming the field under path in any error.
+func setQuantities(list corev1.ResourceList, path string, values falconv1alpha1.FalconClusterGuardResourceList) error {
+	for _, v := range []struct {
+		name  corev1.ResourceName
+		value string
+	}{
+		{corev1.ResourceCPU, values.CPU},
+		{corev1.ResourceMemory, values.Memory},
+		{corev1.ResourceEphemeralStorage, values.EphemeralStorage},
+	} {
+		if v.value == "" {
+			continue
+		}
+		quantity, err := resource.ParseQuantity(v.value)
+		if err != nil {
+			return fmt.Errorf("invalid %s.%s %q: %w", path, v.name, v.value, err)
+		}
+		list[v.name] = quantity
+	}
+	return nil
 }
 
 // isInitReadOnlyRootFilesystem returns whether init container should have read-only root filesystem
@@ -496,7 +510,10 @@ func (n *NodeSensor) isInitReadOnlyRootFilesystem() *bool {
 }
 
 func (n *NodeSensor) reconcileDaemonSet(ctx context.Context) error {
-	ds := n.daemonSet()
+	ds, err := n.daemonSet()
+	if err != nil {
+		return err
+	}
 
 	// Apply Kubernetes-equivalent defaults for RollingUpdate fields that are left nil
 	// when the user does not configure them, so the desired spec matches the live object.

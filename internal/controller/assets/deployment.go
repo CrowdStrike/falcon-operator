@@ -836,7 +836,7 @@ func ImageAnalyzerDeploymentFromConfig(
 	configMapName string,
 	tlsSecretName string,
 	spec falconv1alpha1.FalconClusterGuardImageAnalyzerSpec,
-) *appsv1.Deployment {
+) (*appsv1.Deployment, error) {
 	selectorLabels := common.CRLabels("deployment", name, component)
 	labels := maps.Clone(selectorLabels)
 	labels[common.AppLabelKey] = common.FalconImageAnalyzerAgentServiceApp
@@ -858,7 +858,10 @@ func ImageAnalyzerDeploymentFromConfig(
 	if volumeMountPath == "" {
 		volumeMountPath = "/tmp"
 	}
-	sizeLimit := resource.MustParse(volumeSizeLimit)
+	sizeLimit, err := resource.ParseQuantity(volumeSizeLimit)
+	if err != nil {
+		return nil, fmt.Errorf("invalid imageAnalyzer.sizeLimit %q: %w", volumeSizeLimit, err)
+	}
 
 	volumes := []corev1.Volume{
 		{
@@ -990,7 +993,7 @@ func ImageAnalyzerDeploymentFromConfig(
 				},
 			},
 		},
-	}
+	}, nil
 }
 
 func imageAnalyzerDepUpdateStrategy(imageAnalyzer *falconv1alpha1.FalconImageAnalyzer) appsv1.DeploymentStrategy {

@@ -15,8 +15,8 @@ import (
 	"k8s.io/client-go/util/retry"
 )
 
-func (ia *ImageAnalyzer) deployment() *appsv1.Deployment {
-	dep := assets.ImageAnalyzerDeploymentFromConfig(
+func (ia *ImageAnalyzer) deployment() (*appsv1.Deployment, error) {
+	dep, err := assets.ImageAnalyzerDeploymentFromConfig(
 		pkgcommon.FCGImageAnalyzerDeploymentName,
 		ia.cfg.InstallNamespace,
 		pkgcommon.FCGImageAnalyzerComponentName,
@@ -28,18 +28,24 @@ func (ia *ImageAnalyzer) deployment() *appsv1.Deployment {
 		pkgcommon.FCGImageAnalyzerTLSSecretName,
 		ia.cfg.ImageAnalyzerSpec,
 	)
+	if err != nil {
+		return nil, err
+	}
 	// Metadata and pod template share one label map; the selector is separate and stays unchanged.
 	ia.withAppLabels(dep.Labels)
 	ia.withAppLabels(dep.Spec.Template.Labels)
 
 	dep.Labels[pkgcommon.ClusterGuardInstallGuardTargetLabelKey] = pkgcommon.ClusterGuardImageAnalyzerInstallGuardTargetLabelValue
 	dep.Spec.Template.Labels[pkgcommon.ClusterGuardInstallGuardTargetLabelKey] = pkgcommon.ClusterGuardImageAnalyzerInstallGuardTargetLabelValue
-	return dep
+	return dep, nil
 }
 
 func (ia *ImageAnalyzer) reconcileDeployment(ctx context.Context) error {
 	log := ia.r.GetLog()
-	dep := ia.deployment()
+	dep, err := ia.deployment()
+	if err != nil {
+		return err
+	}
 
 	// Inject operator proxy env vars into the desired spec containers before create/update.
 	if len(proxy.ReadProxyVarsFromEnv()) > 0 {

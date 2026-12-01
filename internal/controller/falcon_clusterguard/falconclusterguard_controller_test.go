@@ -2,10 +2,12 @@ package controllers
 
 import (
 	"context"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -144,6 +146,59 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 			err := k8sClient.Create(ctx, resource)
 			Expect(err).To(HaveOccurred())
 			Expect(errors.IsInvalid(err)).To(BeTrue())
+		})
+	})
+
+	Context("When validating value formats", func() {
+		ctx := context.Background()
+
+		// Unstructured so values the Go types cannot express (string ports, day durations) reach the API server.
+		newClusterGuard := func(name string, spec map[string]interface{}) *unstructured.Unstructured {
+			resource := &unstructured.Unstructured{Object: map[string]interface{}{"spec": spec}}
+			resource.SetGroupVersionKind(falconv1alpha1.GroupVersion.WithKind("FalconClusterGuard"))
+			resource.SetName(name)
+			return resource
+		}
+
+		DescribeTable("should reject values the operator cannot decode or parse",
+			func(name string, spec map[string]interface{}) {
+				err := k8sClient.Create(ctx, newClusterGuard(name, spec))
+				Expect(err).To(HaveOccurred())
+				Expect(errors.IsInvalid(err)).To(BeTrue(), err.Error())
+			},
+			Entry("string servicePort", "format-string-port",
+				map[string]interface{}{"controller": map[string]interface{}{"servicePort": "443"}}),
+			Entry("string replicas", "format-string-replicas",
+				map[string]interface{}{"controller": map[string]interface{}{"replicas": "2"}}),
+			Entry("string tls validity", "format-string-validity",
+				map[string]interface{}{"controller": map[string]interface{}{"tls": map[string]interface{}{"validity": "365"}}}),
+			Entry("day cleanupTimeout", "format-day-cleanup",
+				map[string]interface{}{"nodeSensor": map[string]interface{}{"cleanupTimeout": "1d"}}),
+			Entry("day snapshotsInterval", "format-day-snapshots",
+				map[string]interface{}{"controller": map[string]interface{}{"snapshotsInterval": "1d"}}),
+			Entry("zero snapshotsInterval", "format-zero-snapshots",
+				map[string]interface{}{"controller": map[string]interface{}{"snapshotsInterval": "0s"}}),
+			Entry("cpu with leading letters", "format-bad-cpu",
+				map[string]interface{}{"nodeSensor": map[string]interface{}{"resources": map[string]interface{}{"limits": map[string]interface{}{"cpu": "abc1"}}}}),
+			Entry("memory with repeated suffix", "format-bad-memory",
+				map[string]interface{}{"nodeSensor": map[string]interface{}{"resources": map[string]interface{}{"requests": map[string]interface{}{"memory": "500MiMi"}}}}),
+			Entry("non-numeric sizeLimit", "format-bad-sizelimit",
+				map[string]interface{}{"imageAnalyzer": map[string]interface{}{"sizeLimit": "big"}}),
+		)
+
+		It("should accept valid quantities and durations", func() {
+			resource := &falconv1alpha1.FalconClusterGuard{
+				ObjectMeta: metav1.ObjectMeta{Name: "format-valid"},
+			}
+			resource.Spec.NodeSensor.CleanupTimeout = &metav1.Duration{Duration: 90 * time.Minute}
+			resource.Spec.NodeSensor.SensorResources = falconv1alpha1.FalconClusterGuardResources{
+				Limits:   falconv1alpha1.FalconClusterGuardResourceList{CPU: "1", Memory: "1024Mi"},
+				Requests: falconv1alpha1.FalconClusterGuardResourceList{CPU: "300m", Memory: "524288Ki", EphemeralStorage: "0.5G"},
+			}
+			resource.Spec.ClusterGuardControllerConfig.SnapshotsInterval = &metav1.Duration{Duration: 22 * time.Hour}
+			resource.Spec.ImageAnalyzer.VolumeSizeLimit = "50Gi"
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
 		})
 	})
 })

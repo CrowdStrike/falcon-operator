@@ -119,6 +119,7 @@ type FalconClusterGuardNodeSpec struct {
 	// +kubebuilder:default:="5m"
 	// +kubebuilder:validation:Type:=string
 	// +kubebuilder:validation:Format:=duration
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="cleanupTimeout must be greater than 0"
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Node Cleanup Timeout",order=8
 	CleanupTimeout *metav1.Duration `json:"cleanupTimeout,omitempty"`
@@ -183,7 +184,6 @@ type FalconClusterGuardController struct {
 
 	// Port on which the Falcon Cluster Guard Controller service will listen for requests from the cluster.
 	// +kubebuilder:default:=443
-	// +kubebuilder:validation:XIntOrString
 	// +kubebuilder:validation:Minimum:=0
 	// +kubebuilder:validation:Maximum:=65535
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Cluster Guard Controller Service Port",order=3,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:number"}
@@ -191,7 +191,6 @@ type FalconClusterGuardController struct {
 
 	// Port on which the Falcon Cluster Guard Controller container will listen for requests.
 	// +kubebuilder:default:=4443
-	// +kubebuilder:validation:XIntOrString
 	// +kubebuilder:validation:Minimum:=0
 	// +kubebuilder:validation:Maximum:=65535
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Cluster Guard Controller Container Port",order=4,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:number"}
@@ -199,7 +198,6 @@ type FalconClusterGuardController struct {
 
 	// Port on which the Falcon Cluster Guard Watcher container will listen for health probes.
 	// +kubebuilder:default:=4080
-	// +kubebuilder:validation:XIntOrString
 	// +kubebuilder:validation:Minimum:=0
 	// +kubebuilder:validation:Maximum:=65535
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Cluster Guard Watcher HTTP Port",order=5,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:number"}
@@ -243,6 +241,8 @@ type FalconClusterGuardController struct {
 	// +kubebuilder:default:="22h"
 	// +kubebuilder:validation:Type:=string
 	// +kubebuilder:validation:Format:=duration
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="snapshotsInterval must be greater than 0"
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Time Interval Between Two Snapshots",order=16
 	SnapshotsInterval *metav1.Duration `json:"snapshotsInterval,omitempty"`
 
@@ -267,7 +267,6 @@ type FalconClusterGuardController struct {
 
 	// Currently ignored and internally set to 1.
 	// +kubebuilder:default:=2
-	// +kubebuilder:validation:XIntOrString
 	// +kubebuilder:validation:Minimum:=0
 	// +kubebuilder:validation:Maximum:=65535
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Cluster Guard Controller Replica Count",order=5,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:number"}
@@ -594,17 +593,18 @@ type FalconClusterGuardNodeServiceAccount struct {
 
 // FalconClusterGuardResourceList defines CPU, memory, and ephemeral-storage resource quantities.
 type FalconClusterGuardResourceList struct {
-	// Minimum allowed is 250m.
+	// Recommended minimum is 250m.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec
-	// +kubebuilder:validation:Pattern="^(([0-9]{4,}|[2-9][5-9][0-9])m$)|[0-9]+$"
+	// +kubebuilder:validation:Pattern=`^(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$`
 	CPU string `json:"cpu,omitempty"`
 
-	// Minimum allowed is 500Mi.
+	// Recommended minimum is 500Mi.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec
-	// +kubebuilder:validation:Pattern="^(([5-9][0-9]{2}[Mi]+)|([0-9.]+[iEGTP]+))|(([5-9][0-9]{8})|([0-9]{10,}))$"
+	// +kubebuilder:validation:Pattern=`^(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$`
 	Memory string `json:"memory,omitempty"`
 
 	// +operator-sdk:csv:customresourcedefinitions:type=spec
+	// +kubebuilder:validation:Pattern=`^(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$`
 	EphemeralStorage string `json:"ephemeral-storage,omitempty"`
 }
 
@@ -690,8 +690,8 @@ type FalconClusterGuardControllerUpdateStrategy struct {
 // FalconClusterGuardControllerTLS defines TLS settings for the Cluster Guard Controller.
 type FalconClusterGuardControllerTLS struct {
 	// Validity of the TLS certificate in days. Default is 3650 days.
-	// +kubebuilder:validation:XIntOrString
-	// +kubebuilder:validation:Pattern="^[0-9]{1,4}$"
+	// +kubebuilder:validation:Minimum:=0
+	// +kubebuilder:validation:Maximum:=9999
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Cluster Guard Controller TLS Validity Length (days)",order=1,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:number"}
 	Validity *int `json:"validity,omitempty"`
 }
@@ -737,6 +737,7 @@ type FalconClusterGuardImageAnalyzerSpec struct {
 
 	// Set the Image Analyzer volume size limit.
 	// +kubebuilder:default:="20Gi"
+	// +kubebuilder:validation:Pattern=`^(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$`
 	VolumeSizeLimit string `json:"sizeLimit,omitempty"`
 
 	// Set the Image Analyzer volume mount path.
