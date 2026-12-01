@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
-	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -123,9 +121,6 @@ func (r *FalconDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	if err = r.reconcileNodeSensor(ctx, log, falconDeployment); err != nil {
-		if strings.Contains(err.Error(), "deletion to complete") {
-			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
-		}
 		return ctrl.Result{}, err
 	}
 
@@ -137,10 +132,9 @@ func (r *FalconDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, err
 	}
 
+	// The FalconClusterGuard controller waits for legacy resources being deleted in this pass, such as the
+	// FalconNodeSensor and the namespace it owns, so the FalconClusterGuard can be created straight away.
 	if err = r.reconcileClusterGuard(ctx, log, falconDeployment); err != nil {
-		if strings.Contains(err.Error(), "waiting for namespace") {
-			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
-		}
 		return ctrl.Result{}, err
 	}
 
@@ -442,17 +436,6 @@ func (r *FalconDeploymentReconciler) reconcileClusterGuard(ctx context.Context, 
 	}
 
 	if *falconDeployment.Spec.DeployClusterGuard {
-		installNamespace := falconDeployment.Spec.FalconClusterGuard.InstallNamespace
-		if installNamespace == "" {
-			installNamespace = "falcon-system"
-		}
-		ns := &corev1.Namespace{}
-		if err := r.Reader.Get(ctx, types.NamespacedName{Name: installNamespace}, ns); err == nil && ns.DeletionTimestamp != nil {
-			return fmt.Errorf("waiting for namespace %s to finish deleting before deploying FalconClusterGuard", installNamespace)
-		} else if err != nil && !apierrors.IsNotFound(err) {
-			return err
-		}
-
 		newClusterGuard := &falconv1alpha1.FalconClusterGuard{}
 		newClusterGuard.SetFalconAPISpec(falconDeployment.Spec.FalconAPI.DeepCopy())
 		newClusterGuard.Spec.FalconSecret = falconDeployment.Spec.FalconSecret

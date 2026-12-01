@@ -374,6 +374,9 @@ To install Falcon Cluster Guard with the Image Analyzer enabled, use the followi
 {{ .KubeCmd }} create -f https://raw.githubusercontent.com/crowdstrike/falcon-operator/main/config/samples/falcon_v1alpha1_falconclusterguard-with-image-analyzer.yaml --edit=true
 ```
 
+> [!NOTE]
+> FalconClusterGuard replaces FalconNodeSensor, FalconAdmission, and FalconImageAnalyzer, and does not install while any of them exist in the cluster. Delete them; FalconClusterGuard installs on its own once they and the resources they created are gone. While it waits, the `Success` condition is `False` and names what it is waiting for. If `installNamespace` belongs to a FalconContainer, set `installNamespace` to a different namespace.
+
 ### Uninstall Steps
 To uninstall Falcon Cluster Guard simply remove the FalconClusterGuard resource. The operator will uninstall Falcon Cluster Guard from the cluster.
 
