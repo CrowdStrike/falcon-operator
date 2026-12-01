@@ -35,6 +35,7 @@ const (
 	ReasonDeleteFailed     string = "DeleteFailed"
 	ReasonFailed           string = "Failed"
 	ReasonDiscovered       string = "Discovered"
+	ReasonConflict         string = "Conflict"
 )
 
 // FalconCRStatus defines the observed state common to all Falcon custom resources.

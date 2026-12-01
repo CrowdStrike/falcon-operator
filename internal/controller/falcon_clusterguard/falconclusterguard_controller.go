@@ -49,6 +49,10 @@ const (
 // not watched, so this is the only way installation resumes once they are gone.
 const legacyConflictRequeue = 10 * time.Second
 
+// singletonConflictRequeue is how often a FalconClusterGuard blocked by another one is re-checked. A reconcile only
+// fires for the FalconClusterGuard that changed, so this is how the blocked one notices the other was deleted.
+const singletonConflictRequeue = 30 * time.Second
+
 // FalconClusterGuardReconciler reconciles a FalconClusterGuard object
 type FalconClusterGuardReconciler struct {
 	client.Client
@@ -170,6 +174,18 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 			r.log.Error(err, "Failed to update FalconClusterGuard status version")
 			return ctrl.Result{}, err
 		}
+	}
+
+	// Checked before the finalizer is added, so deleting a blocked FalconClusterGuard never runs node cleanup.
+	if reason, err := r.singletonConflict(ctx, falconClusterGuard); err != nil {
+		return ctrl.Result{}, err
+	} else if reason != "" {
+		r.log.Info("Not installing FalconClusterGuard", "reason", reason)
+		if err := commonctrl.StatusUpdate(ctx, r.Client, r.Status(), req, r.log, falconClusterGuard,
+			falconv1alpha1.ConditionSuccess, metav1.ConditionFalse, falconv1alpha1.ReasonConflict, reason); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: singletonConflictRequeue}, nil
 	}
 
 	// Checked before anything that calls the CrowdStrike API, since a legacy resource can take minutes to clean up.

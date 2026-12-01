@@ -5,6 +5,8 @@ Falcon Operator introduces the FalconClusterGuard Custom Resource (CR) to the cl
 
 > [!IMPORTANT]
 > `FalconClusterGuard` is recommended for new deployments. `FalconNodeSensor`, `FalconAdmission`, and `FalconImageAnalyzer` remain supported, and existing resources can be deleted and replaced with a `FalconClusterGuard` resource. Do not run them alongside a `FalconClusterGuard` that deploys the same component.
+>
+> Only one FalconClusterGuard can run per cluster.
 
 ### FalconClusterGuard CR Configuration using CrowdStrike API Keys
 To start the FalconClusterGuard installation using CrowdStrike API Keys to allow the operator to determine your Falcon Customer ID (CID) as well as pull down the CrowdStrike Falcon Cluster Guard image, please create the following FalconClusterGuard resource to your cluster.
