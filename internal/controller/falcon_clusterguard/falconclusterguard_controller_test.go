@@ -57,6 +57,7 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 			By("Reconciling the created resource")
 			controllerReconciler := &FalconClusterGuardReconciler{
 				Client:        k8sClient,
+				Reader:        k8sClient,
 				RuntimeScheme: k8sClient.Scheme(),
 			}
 

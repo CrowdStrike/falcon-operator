@@ -45,6 +45,10 @@ const (
 	failureBackoffMax  = 5 * time.Minute
 )
 
+// legacyConflictRequeue is how often a legacy resource that blocks installation is re-checked. Legacy resources are
+// not watched, so this is the only way installation resumes once they are gone.
+const legacyConflictRequeue = 10 * time.Second
+
 // FalconClusterGuardReconciler reconciles a FalconClusterGuard object
 type FalconClusterGuardReconciler struct {
 	client.Client
@@ -168,6 +172,18 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 		}
 	}
 
+	// Checked before anything that calls the CrowdStrike API, since a legacy resource can take minutes to clean up.
+	if reason, err := r.legacyConflict(ctx, falconClusterGuard); err != nil {
+		return ctrl.Result{}, err
+	} else if reason != "" {
+		r.log.Info("Waiting to install FalconClusterGuard", "reason", reason)
+		if err := commonctrl.StatusUpdate(ctx, r.Client, r.Status(), req, r.log, falconClusterGuard,
+			falconv1alpha1.ConditionSuccess, metav1.ConditionFalse, falconv1alpha1.ReasonReqNotMet, reason); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: legacyConflictRequeue}, nil
+	}
+
 	// Inject sensitive values from a k8s Secret before any reconciliation that uses them
 	if falconClusterGuard.Spec.FalconSecret.Enabled {
 		if err := r.injectFalconSecretData(ctx, falconClusterGuard); err != nil {
@@ -235,10 +251,9 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 			falconClusterGuard.Status.Sensor = nil
 			uri, err := image.URI(ctx, r, imgCfg, &falconClusterGuard.Status, falconClusterGuard)
 			if err != nil {
-				time.Sleep(5 * time.Second)
-				return ctrl.Result{RequeueAfter: 5 * time.Second}, fmt.Errorf("Cannot find Falcon Registry URI: %s", err)
+				return ctrl.Result{}, fmt.Errorf("cannot find Falcon Registry URI: %w", err)
 			}
-			r.log.Info("Skipping push of Falcon Cluster Guard image to local registry. Remote CrowdStrike registry will be used.")
+			r.log.Info("Discovered Falcon Cluster Guard image from the CrowdStrike registry", "image", uri)
 			meta.SetStatusCondition(&falconClusterGuard.Status.Conditions, metav1.Condition{
 				Status:             metav1.ConditionTrue,
 				Reason:             falconv1alpha1.ReasonDiscovered,
@@ -255,8 +270,7 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 		var err error
 		imageURI, err = image.URI(ctx, r, imgCfg, &falconClusterGuard.Status, falconClusterGuard)
 		if err != nil {
-			time.Sleep(5 * time.Second)
-			return ctrl.Result{RequeueAfter: 5 * time.Second}, err
+			return ctrl.Result{}, err
 		}
 		if updated, err := r.syncDiscoveredImage(ctx, falconClusterGuard, imageURI); err != nil || updated {
 			return ctrl.Result{RequeueAfter: time.Second}, err

@@ -928,6 +928,12 @@ def print_next_steps(output_path: str, input_files: list[str]) -> None:
 
    kubectl apply -f {output_path}
 
+   The operator deletes the FalconNodeSensor and runs its node cleanup first.
+   FalconClusterGuard waits until the FalconNodeSensor and the namespace it owns
+   are gone; until then its Success condition names what it is waiting for:
+
+   kubectl get falconclusterguard -o jsonpath='{{.items[*].status.conditions[?(@.type=="Success")].message}}'
+
 4) Verify FalconClusterGuard is running:
 
    kubectl get falconclusterguard

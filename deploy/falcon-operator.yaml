@@ -14890,7 +14890,7 @@ spec:
           value: falcon-operator
         - name: OPERATOR_MANIFEST
           value: 1.13.0
-        image: controller:latest
+        image: quay.io/crowdstrike/falcon-operator:0.0.1-falcon-clusterguard
         imagePullPolicy: Always
         livenessProbe:
           httpGet:
