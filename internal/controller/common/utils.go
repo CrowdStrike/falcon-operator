@@ -465,9 +465,11 @@ func PreserveOpenShiftPullSecrets(desired, existing []corev1.LocalObjectReferenc
 	return merged
 }
 
-// ReconcileNamespace ensures the given namespace exists, creating it if necessary.
-func ReconcileNamespace(ctx context.Context, r Reconciler, req ctrl.Request, owner client.Object, status *falconv1alpha1.FalconCRStatus, namespace string) error {
+// ReconcileNamespace ensures the given namespace exists, creating it if necessary. A created namespace carries the
+// crowdstrike.com labels for component, which put it in the manager cache.
+func ReconcileNamespace(ctx context.Context, r Reconciler, req ctrl.Request, owner client.Object, status *falconv1alpha1.FalconCRStatus, namespace, component string) error {
 	ns := assets.Namespace(namespace)
+	ns.Labels = pkgcommon.CRLabels("namespace", namespace, component)
 	existing := &corev1.Namespace{}
 	if err := pkgcommon.GetNamespacedObject(ctx, r, r.GetK8sReader(), types.NamespacedName{Name: namespace}, existing); err != nil {
 		if apierrors.IsNotFound(err) {

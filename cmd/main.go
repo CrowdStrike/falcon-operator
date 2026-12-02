@@ -28,7 +28,6 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
@@ -36,16 +35,12 @@ import (
 
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	imagev1 "github.com/openshift/api/image/v1"
-	arv1 "k8s.io/api/admissionregistration/v1"
-	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
-	schedulingv1 "k8s.io/api/scheduling/v1"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	admissioncontroller "github.com/crowdstrike/falcon-operator/internal/controller/admission"
+	commonctrl "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/internal/controller/common/sensorversion"
 	clusterguardcontroller "github.com/crowdstrike/falcon-operator/internal/controller/falcon_clusterguard"
 	containercontroller "github.com/crowdstrike/falcon-operator/internal/controller/falcon_container"
@@ -68,52 +63,7 @@ var (
 	scheme            = runtime.NewScheme()
 	setupLog          = ctrl.Log.WithName("setup")
 	environment       = "Kubernetes"
-	requiredCacheObjs = map[client.Object]cache.ByObject{
-		&falconv1alpha1.FalconAdmission{}:    {},
-		&falconv1alpha1.FalconNodeSensor{}:   {},
-		&falconv1alpha1.FalconContainer{}:    {},
-		&falconv1alpha1.FalconDeployment{}:   {},
-		&falconv1alpha1.FalconClusterGuard{}: {},
-		&schedulingv1.PriorityClass{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconKernelSensor}),
-		},
-		&corev1.Service{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconProviderKey: common.FalconProviderValue}),
-		},
-		&corev1.ResourceQuota{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconAdmissionController}),
-		},
-		&appsv1.Deployment{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconProviderKey: common.FalconProviderValue}),
-		},
-		&corev1.ConfigMap{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconProviderKey: common.FalconProviderValue}),
-		},
-		&appsv1.DaemonSet{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconKernelSensor}),
-		},
-		&arv1.MutatingWebhookConfiguration{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconSidecarSensor}),
-		},
-		&arv1.ValidatingWebhookConfiguration{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconProviderKey: common.FalconProviderValue}),
-		},
-		&corev1.Namespace{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "namespace"}),
-		},
-		&corev1.Secret{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "secret"}),
-		},
-		&rbacv1.ClusterRoleBinding{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "clusterrolebinding"}),
-		},
-		&rbacv1.RoleBinding{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "rolebinding"}),
-		},
-		&corev1.ServiceAccount{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "serviceaccount"}),
-		},
-	}
+	requiredCacheObjs = commonctrl.CacheObjects()
 )
 
 func init() {

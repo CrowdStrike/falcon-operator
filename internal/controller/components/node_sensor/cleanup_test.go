@@ -45,11 +45,21 @@ func newCleanupTestSensor(t *testing.T, spec falconv1alpha1.FalconClusterGuardNo
 // controlledBy lists every object of the kinds the node sensor creates that is controlled by owner.
 func controlledBy(t *testing.T, c client.Client, owner client.Object) []string {
 	t.Helper()
+	var names []string
+	for _, obj := range controlledObjects(t, c, owner) {
+		names = append(names, fmt.Sprintf("%T/%s", obj, obj.GetName()))
+	}
+	return names
+}
+
+// controlledObjects returns every object of the kinds the node sensor creates that is controlled by owner.
+func controlledObjects(t *testing.T, c client.Client, owner client.Object) []client.Object {
+	t.Helper()
 	lists := []client.ObjectList{
 		&appsv1.DaemonSetList{}, &corev1.ConfigMapList{}, &corev1.ServiceAccountList{}, &corev1.ServiceList{},
 		&rbacv1.ClusterRoleBindingList{}, &schedulingv1.PriorityClassList{},
 	}
-	var names []string
+	var objs []client.Object
 	for _, l := range lists {
 		if err := c.List(context.Background(), l); err != nil {
 			t.Fatal(err)
@@ -61,11 +71,11 @@ func controlledBy(t *testing.T, c client.Client, owner client.Object) []string {
 		for _, item := range items {
 			obj := item.(client.Object)
 			if metav1.IsControlledBy(obj, owner) {
-				names = append(names, fmt.Sprintf("%T/%s", obj, obj.GetName()))
+				objs = append(objs, obj)
 			}
 		}
 	}
-	return names
+	return objs
 }
 
 func getPersistedOwner(t *testing.T, r *fakeReconciler, owner *falconv1alpha1.FalconClusterGuard) *falconv1alpha1.FalconClusterGuard {

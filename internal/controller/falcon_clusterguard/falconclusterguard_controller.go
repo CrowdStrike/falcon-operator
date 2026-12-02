@@ -293,7 +293,8 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 		}
 	}
 
-	if err := commonctrl.ReconcileNamespace(ctx, r, req, falconClusterGuard, &falconClusterGuard.Status, falconClusterGuard.Spec.InstallNamespace); err != nil {
+	if err := commonctrl.ReconcileNamespace(ctx, r, req, falconClusterGuard, &falconClusterGuard.Status, falconClusterGuard.Spec.InstallNamespace,
+		common.ClusterGuardComponentName); err != nil {
 		if strings.Contains(err.Error(), "is terminating") {
 			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 		}

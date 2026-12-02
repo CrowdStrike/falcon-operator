@@ -18,7 +18,7 @@ func (a *ClusterGuardController) webhookService() *corev1.Service {
 	selector := map[string]string{"app": pkgcommon.ClusterGuardServiceApp}
 	// The image analyzer discovers the admission webhook Service by app=falcon-kac, so the Service's own
 	// app label differs from the selector, which matches the clusterguard controller pods.
-	labels := a.withAppLabels(map[string]string{"app": pkgcommon.FalconAdmissionServiceApp})
+	labels := a.serviceLabels(pkgcommon.FalconAdmissionServiceApp)
 
 	port := int32(443)
 	if a.cfg.ClusterGuardControllerConfig.Port != nil {
@@ -41,7 +41,7 @@ func (a *ClusterGuardController) webhookService() *corev1.Service {
 // apiService builds the Service that exposes the gRPC API.
 func (a *ClusterGuardController) apiService() *corev1.Service {
 	selector := map[string]string{"app": pkgcommon.ClusterGuardServiceApp}
-	labels := a.withAppLabels(map[string]string{"app": pkgcommon.ClusterGuardServiceApp})
+	labels := a.serviceLabels(pkgcommon.ClusterGuardServiceApp)
 
 	return assets.ServiceWithCustomLabels(
 		pkgcommon.ClusterGuardControllerAPIServiceName,
@@ -52,6 +52,15 @@ func (a *ClusterGuardController) apiService() *corev1.Service {
 		"grpc-port",
 		pkgcommon.FalconServiceHTTPSPort,
 	)
+}
+
+// serviceLabels returns the labels for a Service with the app label app. The provider label puts the Service in the
+// manager cache, so the FalconClusterGuard controller sees it change or get deleted.
+func (a *ClusterGuardController) serviceLabels(app string) map[string]string {
+	return a.withAppLabels(map[string]string{
+		"app":                       app,
+		pkgcommon.FalconProviderKey: pkgcommon.FalconProviderValue,
+	})
 }
 
 // syncService creates the Service or updates it when its ports, selector or labels have drifted.

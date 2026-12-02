@@ -64,13 +64,23 @@ func newCleanupTestController(t *testing.T, objs ...client.Object) (*fakeReconci
 // controlledBy lists every object of the kinds the clusterguard controller creates that is controlled by owner.
 func controlledBy(t *testing.T, c client.Client, owner client.Object) []string {
 	t.Helper()
+	var names []string
+	for _, obj := range controlledObjects(t, c, owner) {
+		names = append(names, fmt.Sprintf("%T/%s", obj, obj.GetName()))
+	}
+	return names
+}
+
+// controlledObjects returns every object of the kinds the clusterguard controller creates that is controlled by owner.
+func controlledObjects(t *testing.T, c client.Client, owner client.Object) []client.Object {
+	t.Helper()
 	lists := []client.ObjectList{
 		&arv1.ValidatingWebhookConfigurationList{}, &appsv1.DeploymentList{}, &corev1.ServiceList{},
 		&corev1.SecretList{}, &corev1.ConfigMapList{}, &corev1.ResourceQuotaList{}, &rbacv1.RoleBindingList{},
 		&rbacv1.RoleList{}, &rbacv1.ClusterRoleBindingList{}, &corev1.ServiceAccountList{},
 		&falconv1alpha1.InstallGuardOwnerList{},
 	}
-	var names []string
+	var objs []client.Object
 	for _, l := range lists {
 		if err := c.List(context.Background(), l); err != nil {
 			t.Fatal(err)
@@ -82,11 +92,11 @@ func controlledBy(t *testing.T, c client.Client, owner client.Object) []string {
 		for _, item := range items {
 			obj := item.(client.Object)
 			if metav1.IsControlledBy(obj, owner) {
-				names = append(names, fmt.Sprintf("%T/%s", obj, obj.GetName()))
+				objs = append(objs, obj)
 			}
 		}
 	}
-	return names
+	return objs
 }
 
 func TestCleanup_RemovesEverythingReconcileCreated(t *testing.T) {
