@@ -13,7 +13,7 @@ import (
 )
 
 func TestSelectorsMatchControllerPods(t *testing.T) {
-	a := New(nil, Config{BaseConfig: components.BaseConfig{InstallNamespace: cleanupTestNamespace}})
+	a := New(nil, Config{BaseConfig: components.BaseConfig{InstallNamespace: testNamespace}})
 	dep := a.Deployment()
 	podLabels := labels.Set(dep.Spec.Template.Labels)
 
@@ -38,7 +38,7 @@ func TestSelectorsMatchControllerPods(t *testing.T) {
 // The image analyzer finds the admission webhook Service by app=falcon-kac, as it does with the standalone
 // FalconAdmission.
 func TestWebhookServiceHasImageAnalyzerDiscoveryLabel(t *testing.T) {
-	a := New(nil, Config{BaseConfig: components.BaseConfig{InstallNamespace: cleanupTestNamespace}})
+	a := New(nil, Config{BaseConfig: components.BaseConfig{InstallNamespace: testNamespace}})
 	svc := a.webhookService()
 
 	if got := svc.Labels["app"]; got != pkgcommon.FalconAdmissionServiceApp {
@@ -51,7 +51,7 @@ func TestWebhookServiceHasImageAnalyzerDiscoveryLabel(t *testing.T) {
 
 func TestReconcileWebhookServiceSyncsLabels(t *testing.T) {
 	ctx := context.Background()
-	desired := New(nil, Config{BaseConfig: components.BaseConfig{InstallNamespace: cleanupTestNamespace}}).webhookService()
+	desired := New(nil, Config{BaseConfig: components.BaseConfig{InstallNamespace: testNamespace}}).webhookService()
 
 	tests := []struct {
 		name        string
@@ -66,7 +66,7 @@ func TestReconcileWebhookServiceSyncsLabels(t *testing.T) {
 			existing := desired.DeepCopy()
 			existing.Labels = map[string]string{"app": pkgcommon.ClusterGuardServiceApp, "user-label": "kept"}
 			existing.Spec.Selector = tt.selector
-			r, owner, a := newCleanupTestController(t, existing)
+			r, owner, a := newTestController(t, existing)
 
 			restart, err := a.reconcileWebhookService(ctx)
 			if err != nil {

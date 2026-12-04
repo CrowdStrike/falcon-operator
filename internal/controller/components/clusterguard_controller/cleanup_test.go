@@ -5,10 +5,9 @@ import (
 	"fmt"
 	"testing"
 
+	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
-	"github.com/crowdstrike/falcon-operator/internal/controller/components"
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
-	"github.com/go-logr/logr"
 	arv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -16,50 +15,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
-
-const cleanupTestNamespace = "falcon-clusterguard"
-
-type fakeReconciler struct {
-	client.Client
-}
-
-func (f *fakeReconciler) GetK8sReader() client.Reader { return f.Client }
-func (f *fakeReconciler) GetScheme() *runtime.Scheme  { return f.Client.Scheme() }
-func (f *fakeReconciler) GetLog() logr.Logger         { return logr.Discard() }
-
-func newCleanupTestController(t *testing.T, objs ...client.Object) (*fakeReconciler, *falconv1alpha1.FalconClusterGuard, *ClusterGuardController) {
-	t.Helper()
-	scheme := runtime.NewScheme()
-	_ = clientgoscheme.AddToScheme(scheme)
-	_ = falconv1alpha1.AddToScheme(scheme)
-
-	owner := &falconv1alpha1.FalconClusterGuard{
-		TypeMeta:   metav1.TypeMeta{APIVersion: falconv1alpha1.GroupVersion.String(), Kind: "FalconClusterGuard"},
-		ObjectMeta: metav1.ObjectMeta{Name: "test-fcg", UID: "uid-test-fcg"},
-	}
-	r := &fakeReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).
-		WithObjects(append(objs, owner)...).WithStatusSubresource(owner).Build()}
-	clusterName := "test-cluster"
-	return r, owner, New(r, Config{
-		BaseConfig: components.BaseConfig{
-			InstallNamespace: cleanupTestNamespace,
-			Image:            "quay.io/crowdstrike/falcon-clusterguard:latest",
-			Cid:              "abc123-xx",
-			Owner:            owner,
-			Status:           &owner.Status,
-			Request:          ctrl.Request{NamespacedName: types.NamespacedName{Name: owner.Name}},
-		},
-		ClusterName: &clusterName,
-	})
-}
 
 // controlledBy lists every object of the kinds the clusterguard controller creates that is controlled by owner.
 func controlledBy(t *testing.T, c client.Client, owner client.Object) []string {
@@ -78,7 +38,7 @@ func controlledObjects(t *testing.T, c client.Client, owner client.Object) []cli
 		&arv1.ValidatingWebhookConfigurationList{}, &appsv1.DeploymentList{}, &corev1.ServiceList{},
 		&corev1.SecretList{}, &corev1.ConfigMapList{}, &corev1.ResourceQuotaList{}, &rbacv1.RoleBindingList{},
 		&rbacv1.RoleList{}, &rbacv1.ClusterRoleBindingList{}, &corev1.ServiceAccountList{},
-		&falconv1alpha1.InstallGuardOwnerList{},
+		&falconv1alpha1.InstallGuardOwnerList{}, &certv1.CertificateList{}, &certv1.IssuerList{},
 	}
 	var objs []client.Object
 	for _, l := range lists {
@@ -101,7 +61,7 @@ func controlledObjects(t *testing.T, c client.Client, owner client.Object) []cli
 
 func TestCleanup_RemovesEverythingReconcileCreated(t *testing.T) {
 	ctx := context.Background()
-	r, owner, a := newCleanupTestController(t)
+	r, owner, a := newTestController(t)
 	trueVal := true
 	a.cfg.ClusterGuardControllerConfig.AdmissionControlEnabled = &trueVal
 
@@ -141,7 +101,7 @@ func TestCleanup_RemovesEverythingReconcileCreated(t *testing.T) {
 // it for the VWC to be garbage-collected.
 func TestReconcile_ManagesInstallGuardOwner(t *testing.T) {
 	ctx := context.Background()
-	r, owner, a := newCleanupTestController(t)
+	r, owner, a := newTestController(t)
 	key := types.NamespacedName{Name: pkgcommon.ClusterGuardInstallGuardOwnerName}
 
 	if _, err := a.Reconcile(ctx); err != nil {
@@ -165,7 +125,7 @@ func TestReconcile_ManagesInstallGuardOwner(t *testing.T) {
 
 func TestReconcile_ReportsDeploymentReadiness(t *testing.T) {
 	ctx := context.Background()
-	r, owner, a := newCleanupTestController(t)
+	r, owner, a := newTestController(t)
 	reconcileCondition := func() *metav1.Condition {
 		t.Helper()
 		if _, err := a.Reconcile(ctx); err != nil {
@@ -183,7 +143,7 @@ func TestReconcile_ReportsDeploymentReadiness(t *testing.T) {
 	}
 
 	dep := &appsv1.Deployment{}
-	if err := r.Get(ctx, types.NamespacedName{Name: pkgcommon.ClusterGuardControllerDeploymentName, Namespace: cleanupTestNamespace}, dep); err != nil {
+	if err := r.Get(ctx, types.NamespacedName{Name: pkgcommon.ClusterGuardControllerDeploymentName, Namespace: testNamespace}, dep); err != nil {
 		t.Fatal(err)
 	}
 	replicas := int32(1)
@@ -203,9 +163,9 @@ func TestReconcile_ReportsDeploymentReadiness(t *testing.T) {
 // either way.
 func TestReconcile_AdmissionControlTogglesWebhook(t *testing.T) {
 	ctx := context.Background()
-	r, _, a := newCleanupTestController(t)
+	r, _, a := newTestController(t)
 	webhookKey := types.NamespacedName{Name: pkgcommon.ClusterGuardControllerValidatingWebhookName}
-	serviceKey := types.NamespacedName{Name: pkgcommon.ClusterGuardControllerWebhookServiceName, Namespace: cleanupTestNamespace}
+	serviceKey := types.NamespacedName{Name: pkgcommon.ClusterGuardControllerWebhookServiceName, Namespace: testNamespace}
 	reconcile := func(enabled bool) {
 		t.Helper()
 		a.cfg.ClusterGuardControllerConfig.AdmissionControlEnabled = &enabled
@@ -237,7 +197,7 @@ func TestReconcile_AdmissionControlTogglesWebhook(t *testing.T) {
 // the update, so the controller pods are restarted.
 func TestReconcileValidatingWebhook_UpdatesTimeoutSeconds(t *testing.T) {
 	ctx := context.Background()
-	r, _, a := newCleanupTestController(t)
+	r, _, a := newTestController(t)
 	enabled := true
 	a.cfg.ClusterGuardControllerConfig.AdmissionControlEnabled = &enabled
 	if _, err := a.reconcileValidatingWebhook(ctx, nil); err != nil {
@@ -272,8 +232,8 @@ func TestCleanup_KeepsSharedResources(t *testing.T) {
 	ctx := context.Background()
 	// falcon-kac-meta is also written by a standalone FalconAdmission.
 	standaloneMeta := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
-		Name: pkgcommon.FalconAdmissionClusterNameConfigMapName, Namespace: cleanupTestNamespace}}
-	r, _, a := newCleanupTestController(t, standaloneMeta)
+		Name: pkgcommon.FalconAdmissionClusterNameConfigMapName, Namespace: testNamespace}}
+	r, _, a := newTestController(t, standaloneMeta)
 
 	if err := a.Cleanup(ctx); err != nil {
 		t.Fatalf("Cleanup() error: %v", err)
@@ -287,14 +247,14 @@ func TestCleanup_KeepsSharedResources(t *testing.T) {
 // used while the clusterguard controller is enabled, so its Cleanup removes them.
 func TestCleanup_RemovesAPITLSSecrets(t *testing.T) {
 	ctx := context.Background()
-	r, owner, a := newCleanupTestController(t)
+	r, owner, a := newTestController(t)
 	var secrets []*corev1.Secret
 	for _, name := range []string{
 		pkgcommon.ClusterGuardControllerAPITLSSecretName,
 		pkgcommon.ClusterGuardControllerAPICASecretName,
 		pkgcommon.ClusterGuardNodeSensorTLSSecretName,
 	} {
-		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: cleanupTestNamespace}}
+		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace}}
 		if err := ctrl.SetControllerReference(owner, s, r.Scheme()); err != nil {
 			t.Fatal(err)
 		}

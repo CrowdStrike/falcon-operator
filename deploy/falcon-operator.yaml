@@ -1066,6 +1066,42 @@ spec:
           spec:
             description: spec defines the desired state of FalconClusterGuard
             properties:
+              certManager:
+                description: CertManager has cert-manager issue the FalconClusterGuard
+                  certificates instead of the operator.
+                properties:
+                  enabled:
+                    default: false
+                    description: Enables cert-manager issued certificates.
+                    type: boolean
+                  issuerRef:
+                    description: |-
+                      IssuerRef is the cert-manager Issuer or ClusterIssuer that issues the admission webhook and image analyzer
+                      certificates. Required when cert-manager is enabled.
+                    properties:
+                      group:
+                        default: cert-manager.io
+                        description: API group of the issuer. Set it for external
+                          issuers.
+                        type: string
+                      kind:
+                        default: Issuer
+                        description: Kind of the issuer.
+                        enum:
+                        - Issuer
+                        - ClusterIssuer
+                        type: string
+                      name:
+                        description: Name of the Issuer or ClusterIssuer.
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: issuerRef is required when cert-manager is enabled
+                  rule: '!has(self.enabled) || !self.enabled || has(self.issuerRef)'
               controller:
                 default: {}
                 description: ClusterGuardControllerConfig configures the controller
@@ -2940,8 +2976,9 @@ spec:
               registry:
                 default:
                   type: crowdstrike
-                description: Registry configures the container image registry used
-                  for the Cluster Guard image.
+                description: |-
+                  PRERELASE - review if we need to rename this.
+                  Registry configures the container image registry used for the Cluster Guard image.
                 properties:
                   tls:
                     description: TLS configures TLS settings for connecting to the
@@ -6663,6 +6700,42 @@ spec:
                 default: {}
                 description: Falcon Cluster Guard Configuration
                 properties:
+                  certManager:
+                    description: CertManager has cert-manager issue the FalconClusterGuard
+                      certificates instead of the operator.
+                    properties:
+                      enabled:
+                        default: false
+                        description: Enables cert-manager issued certificates.
+                        type: boolean
+                      issuerRef:
+                        description: |-
+                          IssuerRef is the cert-manager Issuer or ClusterIssuer that issues the admission webhook and image analyzer
+                          certificates. Required when cert-manager is enabled.
+                        properties:
+                          group:
+                            default: cert-manager.io
+                            description: API group of the issuer. Set it for external
+                              issuers.
+                            type: string
+                          kind:
+                            default: Issuer
+                            description: Kind of the issuer.
+                            enum:
+                            - Issuer
+                            - ClusterIssuer
+                            type: string
+                          name:
+                            description: Name of the Issuer or ClusterIssuer.
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                    type: object
+                    x-kubernetes-validations:
+                    - message: issuerRef is required when cert-manager is enabled
+                      rule: '!has(self.enabled) || !self.enabled || has(self.issuerRef)'
                   controller:
                     default: {}
                     description: ClusterGuardControllerConfig configures the controller
@@ -8547,8 +8620,9 @@ spec:
                   registry:
                     default:
                       type: crowdstrike
-                    description: Registry configures the container image registry
-                      used for the Cluster Guard image.
+                    description: |-
+                      PRERELASE - review if we need to rename this.
+                      Registry configures the container image registry used for the Cluster Guard image.
                     properties:
                       tls:
                         description: TLS configures TLS settings for connecting to
@@ -14608,6 +14682,18 @@ rules:
   verbs:
   - get
   - list
+  - watch
+- apiGroups:
+  - cert-manager.io
+  resources:
+  - certificates
+  - issuers
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
   - watch
 - apiGroups:
   - coordination.k8s.io

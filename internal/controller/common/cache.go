@@ -3,6 +3,7 @@ package common
 import (
 	"reflect"
 
+	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
 	arv1 "k8s.io/api/admissionregistration/v1"
@@ -55,11 +56,25 @@ func CacheObjects() map[client.Object]cache.ByObject {
 	}
 }
 
-// IsCached reports whether the manager cache holds obj. Kinds without an entry in CacheObjects are cached in full.
+// CertManagerCacheObjects returns the cache selectors for the cert-manager kinds the FalconClusterGuard reconciler
+// owns. Add them to the manager cache only when cert-manager is installed: a ByObject entry whose CRD is missing
+// fails manager start, which would stop every controller.
+func CertManagerCacheObjects() map[client.Object]cache.ByObject {
+	provider := labels.SelectorFromSet(labels.Set{pkgcommon.FalconProviderKey: pkgcommon.FalconProviderValue})
+	return map[client.Object]cache.ByObject{
+		&certv1.Certificate{}: {Label: provider},
+		&certv1.Issuer{}:      {Label: provider},
+	}
+}
+
+// IsCached reports whether the manager cache holds obj. Kinds without an entry in CacheObjects or
+// CertManagerCacheObjects are cached in full.
 func IsCached(obj client.Object) bool {
-	for kind, by := range CacheObjects() {
-		if reflect.TypeOf(kind) == reflect.TypeOf(obj) {
-			return by.Label == nil || by.Label.Matches(labels.Set(obj.GetLabels()))
+	for _, objs := range []map[client.Object]cache.ByObject{CacheObjects(), CertManagerCacheObjects()} {
+		for kind, by := range objs {
+			if reflect.TypeOf(kind) == reflect.TypeOf(obj) {
+				return by.Label == nil || by.Label.Matches(labels.Set(obj.GetLabels()))
+			}
 		}
 	}
 	return true

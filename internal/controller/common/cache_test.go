@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	"github.com/crowdstrike/falcon-operator/internal/controller/assets"
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
@@ -51,6 +52,34 @@ func TestLegacyObjectsAreCached(t *testing.T) {
 	for name, obj := range objs {
 		if !IsCached(obj) {
 			t.Errorf("%s is outside the manager cache selectors, labels %v", name, obj.GetLabels())
+		}
+	}
+}
+
+// cert-manager objects are cached only with the provider label, so other teams' Certificates stay out of the cache.
+func TestCertManagerObjectsCachedByProviderLabel(t *testing.T) {
+	provider := map[string]string{pkgcommon.FalconProviderKey: pkgcommon.FalconProviderValue}
+	tests := []struct {
+		name string
+		obj  client.Object
+		want bool
+	}{
+		{name: "unlabeled Certificate", obj: &certv1.Certificate{}, want: false},
+		{name: "labeled Certificate", obj: &certv1.Certificate{ObjectMeta: metav1.ObjectMeta{Labels: provider}}, want: true},
+		{name: "unlabeled Issuer", obj: &certv1.Issuer{}, want: false},
+		{name: "labeled Issuer", obj: &certv1.Issuer{ObjectMeta: metav1.ObjectMeta{Labels: provider}}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsCached(tt.obj); got != tt.want {
+				t.Errorf("IsCached() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+	for obj := range CacheObjects() {
+		switch obj.(type) {
+		case *certv1.Certificate, *certv1.Issuer:
+			t.Error("CacheObjects() must not hold cert-manager kinds: the manager fails to start when their CRDs are missing")
 		}
 	}
 }

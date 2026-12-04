@@ -35,6 +35,7 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 	sizeLimitTmp := resource.MustParse("256Mi")
 	sizeLimitPrivate := resource.MustParse("4Ki")
 	sizeLimitWatcher := resource.MustParse("64Mi")
+	secretDefaultMode := int32(420)
 	terminationGracePeriod := int64(60)
 	// Replicas in the spec is ignored, as documented on the field: only one replica is currently supported.
 	singleReplica := int32(1)
@@ -213,7 +214,8 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 							Name: pkgcommon.ClusterGuardControllerTLSVolumeName,
 							VolumeSource: corev1.VolumeSource{
 								Secret: &corev1.SecretVolumeSource{
-									SecretName: pkgcommon.ClusterGuardControllerTLSSecretName,
+									SecretName:  pkgcommon.ClusterGuardControllerTLSSecretName,
+									DefaultMode: &secretDefaultMode,
 								},
 							},
 						},
@@ -221,17 +223,14 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 							Name: "api-tls-certs",
 							VolumeSource: corev1.VolumeSource{
 								Secret: &corev1.SecretVolumeSource{
-									SecretName: pkgcommon.ClusterGuardControllerAPITLSSecretName,
+									SecretName:  pkgcommon.ClusterGuardControllerAPITLSSecretName,
+									DefaultMode: &secretDefaultMode,
 								},
 							},
 						},
 						{
-							Name: "falcon-api-ca",
-							VolumeSource: corev1.VolumeSource{
-								Secret: &corev1.SecretVolumeSource{
-									SecretName: pkgcommon.ClusterGuardControllerAPICASecretName,
-								},
-							},
+							Name:         "falcon-api-ca",
+							VolumeSource: corev1.VolumeSource{Secret: a.apiCAVolumeSource(&secretDefaultMode)},
 						},
 					},
 					Containers: []corev1.Container{
@@ -455,6 +454,19 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 	}
 }
 
+// apiCAVolumeSource returns the source of the falcon-api-ca volume. In cert-manager mode the CA Secret holds the CA
+// private key, so the pod reads only ca.crt from its leaf Secret instead.
+func (a *ClusterGuardController) apiCAVolumeSource(defaultMode *int32) *corev1.SecretVolumeSource {
+	if a.cfg.UseCertManager() {
+		return &corev1.SecretVolumeSource{
+			SecretName:  pkgcommon.ClusterGuardControllerAPITLSSecretName,
+			Items:       []corev1.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}},
+			DefaultMode: defaultMode,
+		}
+	}
+	return &corev1.SecretVolumeSource{SecretName: pkgcommon.ClusterGuardControllerAPICASecretName, DefaultMode: defaultMode}
+}
+
 func (a *ClusterGuardController) reconcileDeployment(ctx context.Context) error {
 	dep := a.Deployment()
 
@@ -641,6 +653,12 @@ func (a *ClusterGuardController) reconcileDeployment(ctx context.Context) error 
 				"old", existing.Spec.Template.Spec.Tolerations,
 				"new", mergedTolerations)
 			existing.Spec.Template.Spec.Tolerations = mergedTolerations
+			updated = true
+		}
+
+		if !equality.Semantic.DeepEqual(dep.Spec.Template.Spec.Volumes, existing.Spec.Template.Spec.Volumes) {
+			a.r.GetLog().V(1).Info("Updating FalconClusterGuard Deployment: Volumes changed")
+			existing.Spec.Template.Spec.Volumes = dep.Spec.Template.Spec.Volumes
 			updated = true
 		}
 

@@ -69,9 +69,14 @@ func (a *ClusterGuardController) Reconcile(ctx context.Context) (ctrl.Result, er
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	tlsSecret, err := a.reconcileTLSSecret(ctx)
-	if err != nil {
-		return ctrl.Result{}, err
+	// In cert-manager mode, cert-manager writes the webhook Secret and cainjector writes the caBundle.
+	var caBundle []byte
+	if !a.cfg.UseCertManager() {
+		tlsSecret, err := a.reconcileTLSSecret(ctx)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		caBundle = tlsSecret.Data["ca.crt"]
 	}
 	webhookServiceUpdated, err := a.reconcileWebhookService(ctx)
 	if err != nil {
@@ -81,7 +86,7 @@ func (a *ClusterGuardController) Reconcile(ctx context.Context) (ctrl.Result, er
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	webhookUpdated, err := a.reconcileValidatingWebhook(ctx, tlsSecret.Data["ca.crt"])
+	webhookUpdated, err := a.reconcileValidatingWebhook(ctx, caBundle)
 	if err != nil {
 		return ctrl.Result{}, err
 	}

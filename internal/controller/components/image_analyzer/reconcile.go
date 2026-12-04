@@ -50,8 +50,11 @@ func (ia *ImageAnalyzer) Reconcile(ctx context.Context) (ctrl.Result, error) {
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := ia.reconcileTLSSecret(ctx); err != nil {
-		return ctrl.Result{}, err
+	// In cert-manager mode, cert-manager writes the TLS Secret from the Certificate the FalconClusterGuard reconciler syncs.
+	if !ia.cfg.UseCertManager() {
+		if err := ia.reconcileTLSSecret(ctx); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	if err := ia.reconcileService(ctx); err != nil {
 		return ctrl.Result{}, err

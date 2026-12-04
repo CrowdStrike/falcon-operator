@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	commonctrl "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/internal/controller/common/image"
@@ -56,19 +57,20 @@ const singletonConflictRequeue = 30 * time.Second
 // FalconClusterGuardReconciler reconciles a FalconClusterGuard object
 type FalconClusterGuardReconciler struct {
 	client.Client
-	Reader        client.Reader
-	RuntimeScheme *runtime.Scheme
-	OpenShift     bool
-	log           logr.Logger
-	apiConfig     *falcon.ApiConfig
-	cid           string
-	cloud         string
+	Reader               client.Reader
+	RuntimeScheme        *runtime.Scheme
+	OpenShift            bool
+	CertManagerInstalled bool
+	log                  logr.Logger
+	apiConfig            *falcon.ApiConfig
+	cid                  string
+	cloud                string
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *FalconClusterGuardReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	labelPredicate := predicates.CrowdStrikeLabel()
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		// Every pass writes conditions to the FalconClusterGuard status, so status-only updates are ignored to keep
 		// those writes from triggering another reconcile.
 		For(&falconv1alpha1.FalconClusterGuard{}, builder.WithPredicates(predicates.IgnoreStatusUpdates())).
@@ -87,8 +89,14 @@ func (r *FalconClusterGuardReconciler) SetupWithManager(mgr ctrl.Manager) error 
 		WithOptions(controller.Options{
 			RateLimiter: workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](failureBackoffBase, failureBackoffMax),
 		}).
-		Owns(&falconv1alpha1.InstallGuardOwner{}, builder.WithPredicates(labelPredicate)).
-		Complete(r)
+		Owns(&falconv1alpha1.InstallGuardOwner{}, builder.WithPredicates(labelPredicate))
+	// An Owns watch on a kind whose CRD is missing fails manager start, so these are added only when cert-manager
+	// was found at startup.
+	if r.CertManagerInstalled {
+		b = b.Owns(&certv1.Certificate{}, builder.WithPredicates(labelPredicate)).
+			Owns(&certv1.Issuer{}, builder.WithPredicates(labelPredicate))
+	}
+	return b.Complete(r)
 }
 
 // GetK8sClient returns the Kubernetes client
@@ -117,6 +125,7 @@ func (r *FalconClusterGuardReconciler) GetLog() logr.Logger {
 //+kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;delete
 //+kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;delete
 //+kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;delete
+//+kubebuilder:rbac:groups=cert-manager.io,resources=certificates;issuers,verbs=get;list;watch;create;update;delete
 //+kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update;delete
 //+kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;delete
 //+kubebuilder:rbac:groups="apps",resources=deployments,verbs=get;list;watch;create;update;delete
@@ -313,16 +322,18 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 	}
 
 	base := components.BaseConfig{
-		Request:          req,
-		Owner:            falconClusterGuard,
-		Status:           &falconClusterGuard.Status,
-		InstallNamespace: falconClusterGuard.Spec.InstallNamespace,
-		Image:            imageURI,
-		ImagePullPolicy:  falconClusterGuard.Spec.ImagePullPolicy,
-		ImagePullSecrets: imagePullSecrets,
-		Cid:              r.cid,
-		Falcon:           falconClusterGuard.Spec.Falcon,
-		OpenShift:        r.OpenShift,
+		Request:              req,
+		Owner:                falconClusterGuard,
+		Status:               &falconClusterGuard.Status,
+		InstallNamespace:     falconClusterGuard.Spec.InstallNamespace,
+		Image:                imageURI,
+		ImagePullPolicy:      falconClusterGuard.Spec.ImagePullPolicy,
+		ImagePullSecrets:     imagePullSecrets,
+		Cid:                  r.cid,
+		Falcon:               falconClusterGuard.Spec.Falcon,
+		OpenShift:            r.OpenShift,
+		CertManager:          falconClusterGuard.Spec.CertManager,
+		CertManagerInstalled: r.CertManagerInstalled,
 	}
 
 	clusterGuardControllerEnabled := falconClusterGuard.Spec.ClusterGuardControllerConfig.IsEnabled()
@@ -349,17 +360,41 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 		FalconAPI:         falconClusterGuard.Spec.FalconAPI.API(),
 	})
 
-	// The finalizer guarantees node cleanup runs before the CR, and with it the sensor DaemonSet, is deleted.
-	if nodeSensorEnabled {
+	// The finalizer guarantees node cleanup runs before the CR, and with it the sensor DaemonSet, is deleted. In
+	// cert-manager mode it also lets finalize delete the Secrets cert-manager wrote, which carry no owner reference.
+	if nodeSensorEnabled || base.UseCertManager() {
 		if err := r.setFinalizer(ctx, falconClusterGuard, true); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 
+	// cert-manager mode was turned off: CertManagerReady is still set from the last pass, and reconcileCertManager
+	// removes it below. This runs once, before any self-signed Secret is written.
+	if r.CertManagerInstalled && !falconClusterGuard.Spec.CertManager.IsEnabled() &&
+		meta.FindStatusCondition(falconClusterGuard.Status.Conditions, falconv1alpha1.ConditionCertManagerReady) != nil {
+		objs := append(clusterGuardController.CertManagerObjects(), imageAnalyzer.CertManagerObjects()...)
+		if err := r.leaveCertManager(ctx, falconClusterGuard, objs...); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	var cmCerts []*certv1.Certificate
+	if clusterGuardControllerEnabled {
+		cmCerts = append(cmCerts, clusterGuardController.WebhookCertificate())
+	}
+	if imageAnalyzerEnabled {
+		cmCerts = append(cmCerts, imageAnalyzer.TLSCertificate())
+	}
+	if ready, result, err := r.reconcileCertManager(ctx, req, falconClusterGuard, base, clusterGuardControllerEnabled, cmCerts...); err != nil || !ready {
+		return result, err
+	}
+
 	// Disabled components are cleaned up in place; Cleanup is a no-op once their resources are gone.
 	if clusterGuardControllerEnabled {
-		if err := r.reconcileAPITLSSecrets(ctx, req, falconClusterGuard); err != nil {
-			return ctrl.Result{}, err
+		if !base.UseCertManager() {
+			if err := r.reconcileAPITLSSecrets(ctx, req, falconClusterGuard); err != nil {
+				return ctrl.Result{}, err
+			}
 		}
 		if result, err := clusterGuardController.Reconcile(ctx); err != nil || result.RequeueAfter > 0 {
 			return result, err
@@ -376,8 +411,10 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 		if result, err := nodeSensor.Cleanup(ctx); err != nil || result.RequeueAfter > 0 {
 			return result, err
 		}
-		if err := r.setFinalizer(ctx, falconClusterGuard, false); err != nil {
-			return ctrl.Result{}, err
+		if !base.UseCertManager() {
+			if err := r.setFinalizer(ctx, falconClusterGuard, false); err != nil {
+				return ctrl.Result{}, err
+			}
 		}
 	}
 
@@ -400,6 +437,9 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 	}
 	if imageAnalyzerEnabled {
 		readyConditions = append(readyConditions, falconv1alpha1.ConditionImageAnalyzerReady)
+	}
+	if base.UseCertManager() {
+		readyConditions = append(readyConditions, falconv1alpha1.ConditionCertManagerReady)
 	}
 	if ready, reason, message := componentsReadiness(falconClusterGuard.Status.Conditions, readyConditions); !ready {
 		r.logNotReady(falconClusterGuard.Status.Conditions, readyConditions)
@@ -430,26 +470,34 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 	return ctrl.Result{}, nil
 }
 
-// finalize runs node cleanup and then removes the FalconFinalizer while the FalconClusterGuard is being deleted.
-// It runs before the setup in Reconcile, such as resolving the CID and the image or reconciling the namespace, so a
-// failure there cannot block deletion. Node cleanup takes the image and pull secrets from the existing sensor
-// DaemonSet, so the config only carries what the spec provides directly.
+// finalize runs node cleanup and deletes the certificate Secrets, then removes the FalconFinalizer while the
+// FalconClusterGuard is being deleted. It runs before the setup in Reconcile, such as resolving the CID and the image
+// or reconciling the namespace, so a failure there cannot block deletion. Node cleanup takes the image and pull
+// secrets from the existing sensor DaemonSet, so the config only carries what the spec provides directly.
 func (r *FalconClusterGuardReconciler) finalize(ctx context.Context, req ctrl.Request, fcg *falconv1alpha1.FalconClusterGuard) (ctrl.Result, error) {
 	if !controllerutil.ContainsFinalizer(fcg, common.FalconFinalizer) {
 		return ctrl.Result{}, nil
 	}
 	r.log.Info("FalconClusterGuard is being deleted, running finalization logic")
-	nodeSensor := node_sensor.New(r, node_sensor.Config{
-		BaseConfig: components.BaseConfig{
-			Request:          req,
-			Owner:            fcg,
-			Status:           &fcg.Status,
-			InstallNamespace: fcg.Spec.InstallNamespace,
-		},
-		NodeSensor: fcg.Spec.NodeSensor,
-	})
+	base := components.BaseConfig{
+		Request:              req,
+		Owner:                fcg,
+		Status:               &fcg.Status,
+		InstallNamespace:     fcg.Spec.InstallNamespace,
+		CertManager:          fcg.Spec.CertManager,
+		CertManagerInstalled: r.CertManagerInstalled,
+	}
+	nodeSensor := node_sensor.New(r, node_sensor.Config{BaseConfig: base, NodeSensor: fcg.Spec.NodeSensor})
 	if result, err := nodeSensor.Cleanup(ctx); err != nil || result.RequeueAfter > 0 {
 		return result, err
+	}
+	// Garbage collection removes the Certificates and Issuers but not the Secrets cert-manager wrote. The
+	// Certificates are deleted first so cert-manager does not write the Secrets again.
+	if err := clusterguard_controller.New(r, clusterguard_controller.Config{BaseConfig: base}).CleanupCertManager(ctx); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := image_analyzer.New(r, image_analyzer.Config{BaseConfig: base}).CleanupCertManager(ctx); err != nil {
+		return ctrl.Result{}, err
 	}
 	// Removing the finalizer lets the API server delete the CR, so no status update follows.
 	return ctrl.Result{}, r.setFinalizer(ctx, fcg, false)

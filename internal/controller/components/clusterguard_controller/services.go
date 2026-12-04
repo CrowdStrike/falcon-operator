@@ -7,6 +7,7 @@ import (
 
 	"github.com/crowdstrike/falcon-operator/internal/controller/assets"
 	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
+	"github.com/crowdstrike/falcon-operator/internal/controller/components"
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -74,7 +75,7 @@ func (a *ClusterGuardController) syncService(ctx context.Context, svc *corev1.Se
 		return false, err
 	}
 	specChanged := !reflect.DeepEqual(svc.Spec.Ports, existing.Spec.Ports) || !reflect.DeepEqual(svc.Spec.Selector, existing.Spec.Selector)
-	if !specChanged && !labelsDrifted(svc.Labels, existing.Labels) {
+	if !specChanged && !components.LabelsDrifted(svc.Labels, existing.Labels) {
 		return false, nil
 	}
 	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -92,16 +93,6 @@ func (a *ClusterGuardController) syncService(ctx context.Context, svc *corev1.Se
 		return k8sutils.Update(a.r, ctx, a.cfg.Request, a.r.GetLog(), a.cfg.Owner, a.cfg.Status, existing)
 	})
 	return err == nil && specChanged, err
-}
-
-// labelsDrifted reports whether any desired label is missing from existing or has a different value.
-func labelsDrifted(desired, existing map[string]string) bool {
-	for k, v := range desired {
-		if existing[k] != v {
-			return true
-		}
-	}
-	return false
 }
 
 // reconcileWebhookService returns true if the service ports or selector changed, which requires a pod restart.

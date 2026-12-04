@@ -9,14 +9,21 @@ import (
 
 // BaseConfig holds fields common to all sensor sub-reconcilers.
 type BaseConfig struct {
-	Request          ctrl.Request
-	Owner            client.Object
-	Status           *falconv1alpha1.FalconCRStatus
-	InstallNamespace string
-	Image            string
-	ImagePullPolicy  corev1.PullPolicy
-	ImagePullSecrets []corev1.LocalObjectReference
-	Cid              string
-	Falcon           falconv1alpha1.FalconSensor
-	OpenShift        bool
+	Request              ctrl.Request
+	Owner                client.Object
+	Status               *falconv1alpha1.FalconCRStatus
+	InstallNamespace     string
+	Image                string
+	ImagePullPolicy      corev1.PullPolicy
+	ImagePullSecrets     []corev1.LocalObjectReference
+	Cid                  string
+	Falcon               falconv1alpha1.FalconSensor
+	OpenShift            bool
+	CertManager          falconv1alpha1.FalconClusterGuardCertManager
+	CertManagerInstalled bool
+}
+
+// UseCertManager reports whether cert-manager issues the certificates: it is enabled in the spec and installed.
+func (b BaseConfig) UseCertManager() bool {
+	return b.CertManagerInstalled && b.CertManager.IsEnabled()
 }

@@ -3,9 +3,11 @@ package clusterguard_controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"sort"
 
+	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/internal/controller/components"
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
@@ -70,7 +72,8 @@ func (a *ClusterGuardController) ValidatingWebhook(caBundle []byte) *arv1.Valida
 			Kind:       "ValidatingWebhookConfiguration",
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: webhookName,
+			Name:        webhookName,
+			Annotations: a.webhookAnnotations(),
 			Labels: a.withAppLabels(map[string]string{
 				"app":                       pkgcommon.ClusterGuardComponentName,
 				pkgcommon.FalconProviderKey: pkgcommon.FalconProviderValue,
@@ -207,6 +210,25 @@ func mergeNamespaceSelector(desired, existing *metav1.LabelSelector) *metav1.Lab
 	return &metav1.LabelSelector{MatchExpressions: merged}
 }
 
+// webhookAnnotations returns the ValidatingWebhookConfiguration annotations. In cert-manager mode, cainjector writes
+// the caBundle from the webhook Certificate.
+func (a *ClusterGuardController) webhookAnnotations() map[string]string {
+	if !a.cfg.UseCertManager() {
+		return nil
+	}
+	return map[string]string{
+		certv1.WantInjectAnnotation: a.cfg.InstallNamespace + "/" + pkgcommon.ClusterGuardControllerTLSSecretName,
+	}
+}
+
+// comparableClientConfig returns cfg without the caBundle in cert-manager mode, where cainjector owns it.
+func (a *ClusterGuardController) comparableClientConfig(cfg arv1.WebhookClientConfig) arv1.WebhookClientConfig {
+	if a.cfg.UseCertManager() {
+		cfg.CABundle = nil
+	}
+	return cfg
+}
+
 // reconcileValidatingWebhook returns true if the webhook configuration was updated, which requires a pod restart.
 // With admission control disabled, the webhook configuration is removed and the webhook Service stays.
 func (a *ClusterGuardController) reconcileValidatingWebhook(ctx context.Context, caBundle []byte) (bool, error) {
@@ -239,7 +261,8 @@ func (a *ClusterGuardController) reconcileValidatingWebhook(ctx context.Context,
 				"new", webhook.Webhooks[0].TimeoutSeconds)
 			needsUpdate = true
 		}
-		if !reflect.DeepEqual(webhook.Webhooks[0].ClientConfig, existing.Webhooks[0].ClientConfig) {
+		if !reflect.DeepEqual(a.comparableClientConfig(webhook.Webhooks[0].ClientConfig),
+			a.comparableClientConfig(existing.Webhooks[0].ClientConfig)) {
 			a.r.GetLog().V(1).Info("Updating FalconClusterGuard ValidatingWebhookConfiguration: ClientConfig changed")
 			needsUpdate = true
 		}
@@ -247,6 +270,10 @@ func (a *ClusterGuardController) reconcileValidatingWebhook(ctx context.Context,
 			a.r.GetLog().V(1).Info("Updating FalconClusterGuard ValidatingWebhookConfiguration: NamespaceSelector changed")
 			needsUpdate = true
 		}
+	}
+	if existing.Annotations[certv1.WantInjectAnnotation] != webhook.Annotations[certv1.WantInjectAnnotation] {
+		a.r.GetLog().V(1).Info("Updating FalconClusterGuard ValidatingWebhookConfiguration: cainjector annotation changed")
+		needsUpdate = true
 	}
 
 	if needsUpdate {
@@ -263,6 +290,20 @@ func (a *ClusterGuardController) reconcileValidatingWebhook(ctx context.Context,
 						existing.Webhooks[i].NamespaceSelector,
 					)
 				}
+			}
+			if a.cfg.UseCertManager() {
+				// Keep the caBundle cainjector wrote; the desired webhooks carry none.
+				for i := range webhook.Webhooks {
+					if i < len(existing.Webhooks) {
+						webhook.Webhooks[i].ClientConfig.CABundle = existing.Webhooks[i].ClientConfig.CABundle
+					}
+				}
+				if existing.Annotations == nil {
+					existing.Annotations = map[string]string{}
+				}
+				maps.Copy(existing.Annotations, webhook.Annotations)
+			} else {
+				delete(existing.Annotations, certv1.WantInjectAnnotation)
 			}
 			existing.Webhooks = webhook.Webhooks
 			existing.SetGroupVersionKind(arv1.SchemeGroupVersion.WithKind("ValidatingWebhookConfiguration"))

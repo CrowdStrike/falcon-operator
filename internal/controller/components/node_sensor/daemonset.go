@@ -32,11 +32,20 @@ var controllerTLSVolumeMounts = []corev1.VolumeMount{
 	{Name: "falcon-api-ca", MountPath: "/run/secrets/ca", ReadOnly: true},
 }
 
-// controllerTLSVolumes returns the Secret volumes backing controllerTLSVolumeMounts.
-func controllerTLSVolumes(defaultMode *int32) []corev1.Volume {
+// controllerTLSVolumes returns the Secret volumes backing controllerTLSVolumeMounts. In cert-manager mode the API CA
+// is read from the ca.crt of the client certificate Secret, so the CA private key is never mounted.
+func (n *NodeSensor) controllerTLSVolumes(defaultMode *int32) []corev1.Volume {
+	ca := &corev1.SecretVolumeSource{SecretName: pkgcommon.ClusterGuardControllerAPICASecretName, DefaultMode: defaultMode}
+	if n.cfg.UseCertManager() {
+		ca = &corev1.SecretVolumeSource{
+			SecretName:  pkgcommon.ClusterGuardNodeSensorTLSSecretName,
+			Items:       []corev1.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}},
+			DefaultMode: defaultMode,
+		}
+	}
 	return []corev1.Volume{
 		{Name: pkgcommon.ClusterGuardNodeSensorTLSVolumeName, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: pkgcommon.ClusterGuardNodeSensorTLSSecretName, DefaultMode: defaultMode}}},
-		{Name: "falcon-api-ca", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: pkgcommon.ClusterGuardAPICASecretName, DefaultMode: defaultMode}}},
+		{Name: "falcon-api-ca", VolumeSource: corev1.VolumeSource{Secret: ca}},
 	}
 }
 
@@ -173,7 +182,7 @@ func (n *NodeSensor) daemonSet() (*appsv1.DaemonSet, error) {
 	}
 
 	if n.cfg.ClusterGuardControllerEnabled {
-		podSpec.Volumes = append(podSpec.Volumes, controllerTLSVolumes(&secretDefaultMode)...)
+		podSpec.Volumes = append(podSpec.Volumes, n.controllerTLSVolumes(&secretDefaultMode)...)
 		podSpec.InitContainers[0].VolumeMounts = append(podSpec.InitContainers[0].VolumeMounts, controllerTLSVolumeMounts...)
 		podSpec.Containers[0].VolumeMounts = append(podSpec.Containers[0].VolumeMounts, controllerTLSVolumeMounts...)
 

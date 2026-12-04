@@ -20,22 +20,24 @@ const (
 	ConditionNodeSensorReady             string = "NodeSensorReady"
 	ConditionClusterGuardControllerReady string = "ClusterGuardControllerReady"
 	ConditionImageAnalyzerReady          string = "ImageAnalyzerReady"
+	ConditionCertManagerReady            string = "CertManagerReady"
 
 	// Following strings are condition reasons
 
-	ReasonReqNotMet        string = "RequirementsNotMet"
-	ReasonReqMet           string = "RequirementsMet"
-	ReasonInstallSucceeded string = "InstallSucceeded"
-	ReasonInstallFailed    string = "InstallFailed"
-	ReasonProgressing      string = "Progressing"
-	ReasonSucceeded        string = "Succeeded"
-	ReasonUpdateSucceeded  string = "UpdateSucceeded"
-	ReasonUpdateFailed     string = "UpdateFailed"
-	ReasonDeleteSucceeded  string = "DeleteSucceeded"
-	ReasonDeleteFailed     string = "DeleteFailed"
-	ReasonFailed           string = "Failed"
-	ReasonDiscovered       string = "Discovered"
-	ReasonConflict         string = "Conflict"
+	ReasonReqNotMet               string = "RequirementsNotMet"
+	ReasonReqMet                  string = "RequirementsMet"
+	ReasonInstallSucceeded        string = "InstallSucceeded"
+	ReasonInstallFailed           string = "InstallFailed"
+	ReasonProgressing             string = "Progressing"
+	ReasonSucceeded               string = "Succeeded"
+	ReasonUpdateSucceeded         string = "UpdateSucceeded"
+	ReasonUpdateFailed            string = "UpdateFailed"
+	ReasonDeleteSucceeded         string = "DeleteSucceeded"
+	ReasonDeleteFailed            string = "DeleteFailed"
+	ReasonFailed                  string = "Failed"
+	ReasonDiscovered              string = "Discovered"
+	ReasonConflict                string = "Conflict"
+	ReasonCertManagerNotInstalled string = "CertManagerNotInstalled"
 )
 
 // FalconCRStatus defines the observed state common to all Falcon custom resources.

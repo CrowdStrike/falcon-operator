@@ -238,6 +238,7 @@ func TestMigrationScriptFieldCoverage(t *testing.T) {
 			name: "FalconClusterGuardSpec",
 			typ:  reflect.TypeFor[falconv1alpha1.FalconClusterGuardSpec](),
 			fields: []string{
+				"certManager",
 				"controller",
 				"falcon",
 				"falconSecret",

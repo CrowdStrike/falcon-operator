@@ -9,6 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -110,6 +111,64 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 			enabled := false
 			resource := newClusterGuard("guardian-proxy-disabled", falconv1alpha1.FalconClusterGuardGuardianProxy{
 				Enabled: &enabled,
+			})
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+		})
+	})
+
+	Context("When validating the cert-manager configuration", func() {
+		ctx := context.Background()
+
+		newClusterGuard := func(name string, cm falconv1alpha1.FalconClusterGuardCertManager) *falconv1alpha1.FalconClusterGuard {
+			resource := &falconv1alpha1.FalconClusterGuard{
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+			}
+			resource.Spec.CertManager = cm
+			return resource
+		}
+
+		It("should reject cert-manager enabled without an issuerRef", func() {
+			err := k8sClient.Create(ctx, newClusterGuard("cm-no-issuer", falconv1alpha1.FalconClusterGuardCertManager{
+				Enabled: ptr.To(true),
+			}))
+			Expect(err).To(HaveOccurred())
+			Expect(errors.IsInvalid(err)).To(BeTrue())
+			Expect(err.Error()).To(ContainSubstring("issuerRef is required when cert-manager is enabled"))
+		})
+
+		It("should reject an empty issuer name", func() {
+			err := k8sClient.Create(ctx, newClusterGuard("cm-empty-name", falconv1alpha1.FalconClusterGuardCertManager{
+				Enabled:   ptr.To(true),
+				IssuerRef: &falconv1alpha1.FalconClusterGuardIssuerRef{},
+			}))
+			Expect(errors.IsInvalid(err)).To(BeTrue())
+		})
+
+		It("should reject an unknown issuer kind", func() {
+			err := k8sClient.Create(ctx, newClusterGuard("cm-bad-kind", falconv1alpha1.FalconClusterGuardCertManager{
+				Enabled:   ptr.To(true),
+				IssuerRef: &falconv1alpha1.FalconClusterGuardIssuerRef{Name: "ca", Kind: "Foo"},
+			}))
+			Expect(errors.IsInvalid(err)).To(BeTrue())
+		})
+
+		It("should default the issuer kind and group", func() {
+			resource := newClusterGuard("cm-defaults", falconv1alpha1.FalconClusterGuardCertManager{
+				Enabled:   ptr.To(true),
+				IssuerRef: &falconv1alpha1.FalconClusterGuardIssuerRef{Name: "ca"},
+			})
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			got := &falconv1alpha1.FalconClusterGuard{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: resource.Name}, got)).To(Succeed())
+			Expect(got.Spec.CertManager.IssuerRef.Kind).To(Equal("Issuer"))
+			Expect(got.Spec.CertManager.IssuerRef.Group).To(Equal("cert-manager.io"))
+			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+		})
+
+		It("should accept cert-manager disabled without an issuerRef", func() {
+			resource := newClusterGuard("cm-disabled", falconv1alpha1.FalconClusterGuardCertManager{
+				Enabled: ptr.To(false),
 			})
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())

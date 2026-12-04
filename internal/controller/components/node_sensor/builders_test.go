@@ -1,6 +1,7 @@
 package node_sensor
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
 
@@ -391,6 +393,47 @@ func TestClusterGuardSensorDaemonSetVolumesAndMounts(t *testing.T) {
 			}
 			if !slices.Equal(mainMounts, tt.wantMainMounts) {
 				t.Errorf("main container volumeMounts = %v, want %v", mainMounts, tt.wantMainMounts)
+			}
+		})
+	}
+}
+
+func TestClusterGuardSensorAPICAVolume(t *testing.T) {
+	tests := []struct {
+		name               string
+		certManager        bool
+		controllerDisabled bool
+		wantSecret         string
+		wantItems          []corev1.KeyToPath
+	}{
+		{name: "self-signed", wantSecret: pkgcommon.ClusterGuardControllerAPICASecretName},
+		{name: "cert-manager", certManager: true, wantSecret: pkgcommon.ClusterGuardNodeSensorTLSSecretName,
+			wantItems: []corev1.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}}},
+		{name: "cert-manager, controller disabled", certManager: true, controllerDisabled: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n := New(nil, Config{
+				BaseConfig: components.BaseConfig{
+					InstallNamespace:     "falcon-clusterguard",
+					Image:                "quay.io/crowdstrike/falcon-sensor:latest",
+					CertManagerInstalled: tt.certManager,
+					CertManager:          falconv1alpha1.FalconClusterGuardCertManager{Enabled: ptr.To(tt.certManager)},
+				},
+				ClusterGuardControllerEnabled: !tt.controllerDisabled,
+			})
+			var found bool
+			for _, v := range mustDaemonSet(t, n).Spec.Template.Spec.Volumes {
+				if v.Name != "falcon-api-ca" {
+					continue
+				}
+				found = true
+				if v.Secret.SecretName != tt.wantSecret || !reflect.DeepEqual(v.Secret.Items, tt.wantItems) {
+					t.Errorf("falcon-api-ca = %s %v, want %s %v", v.Secret.SecretName, v.Secret.Items, tt.wantSecret, tt.wantItems)
+				}
+			}
+			if found == tt.controllerDisabled {
+				t.Fatalf("falcon-api-ca volume present = %v, want %v", found, !tt.controllerDisabled)
 			}
 		})
 	}

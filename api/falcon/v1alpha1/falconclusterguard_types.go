@@ -440,6 +440,7 @@ type FalconClusterGuardSpec struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Platform Secrets Configuration",order=2
 	FalconSecret FalconSecret `json:"falconSecret,omitempty"`
 
+	// PRERELASE - review if we need to rename this.
 	// Registry configures the container image registry used for the Cluster Guard image.
 	// +kubebuilder:default={"type":"crowdstrike"}
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Cluster Guard Registry Configuration",order=3
@@ -483,6 +484,11 @@ type FalconClusterGuardSpec struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Configurations used for internal testing",order=11
 	// +optional
 	Internal FalconClusterGuardInternal `json:"internal,omitempty"`
+
+	// CertManager has cert-manager issue the FalconClusterGuard certificates instead of the operator.
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="cert-manager Configuration",order=12
+	// +optional
+	CertManager FalconClusterGuardCertManager `json:"certManager,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -772,6 +778,47 @@ type FalconClusterGuardImageAnalyzerSpec struct {
 // IsEnabled returns true when the Image Analyzer component should be reconciled.
 func (s *FalconClusterGuardImageAnalyzerSpec) IsEnabled() bool {
 	return s.Enabled != nil && *s.Enabled
+}
+
+// FalconClusterGuardCertManager configures cert-manager to issue the FalconClusterGuard certificates. The admission
+// webhook and image analyzer certificates come from IssuerRef; the node sensor mTLS certificates come from a CA the
+// operator creates in the install namespace. cert-manager must be installed before the operator starts.
+// +kubebuilder:validation:XValidation:rule="!has(self.enabled) || !self.enabled || has(self.issuerRef)",message="issuerRef is required when cert-manager is enabled"
+type FalconClusterGuardCertManager struct {
+	// Enables cert-manager issued certificates.
+	// +kubebuilder:default=false
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Enable cert-manager",order=1
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// IssuerRef is the cert-manager Issuer or ClusterIssuer that issues the admission webhook and image analyzer
+	// certificates. Required when cert-manager is enabled.
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="cert-manager Issuer Reference",order=2
+	IssuerRef *FalconClusterGuardIssuerRef `json:"issuerRef,omitempty"`
+}
+
+// IsEnabled returns true when cert-manager issues the FalconClusterGuard certificates.
+func (s *FalconClusterGuardCertManager) IsEnabled() bool {
+	return s != nil && s.Enabled != nil && *s.Enabled
+}
+
+// FalconClusterGuardIssuerRef references a cert-manager Issuer or ClusterIssuer. An Issuer must be in the install
+// namespace.
+type FalconClusterGuardIssuerRef struct {
+	// Name of the Issuer or ClusterIssuer.
+	// +kubebuilder:validation:MinLength=1
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Issuer Name",order=1
+	Name string `json:"name"`
+
+	// Kind of the issuer.
+	// +kubebuilder:validation:Enum=Issuer;ClusterIssuer
+	// +kubebuilder:default=Issuer
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Issuer Kind",order=2
+	Kind string `json:"kind,omitempty"`
+
+	// API group of the issuer. Set it for external issuers.
+	// +kubebuilder:default=cert-manager.io
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Issuer Group",order=3
+	Group string `json:"group,omitempty"`
 }
 
 // FalconClusterGuardGuardianProxy defines configuration for the guardian proxy on the node sensor.

@@ -10,7 +10,7 @@ import (
 // Every object the clusterguard controller creates is in the manager cache, so the FalconClusterGuard controller's
 // Owns watches see it change or get deleted.
 func TestCreatedObjectsAreCached(t *testing.T) {
-	r, owner, a := newCleanupTestController(t)
+	r, owner, a := newTestController(t)
 	if _, err := a.Reconcile(context.Background()); err != nil {
 		t.Fatalf("Reconcile() error: %v", err)
 	}

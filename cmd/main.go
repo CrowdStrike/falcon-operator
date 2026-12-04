@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"flag"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/pprof"
 	"os"
@@ -69,6 +70,7 @@ var (
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(imagev1.AddToScheme(scheme))
+	utilruntime.Must(certv1.AddToScheme(scheme))
 
 	utilruntime.Must(falconv1alpha1.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
@@ -233,6 +235,18 @@ func main() {
 		// metricsServerOptions.KeyName = "tls.key"
 	}
 
+	certManager, err := isCertManagerInstalled(dc)
+	if err != nil {
+		setupLog.Error(err, "could not determine if cert-manager is installed")
+		os.Exit(1)
+	}
+	if certManager {
+		setupLog.Info("cert-manager installation found")
+		maps.Copy(requiredCacheObjs, commonctrl.CertManagerCacheObjects())
+	} else {
+		setupLog.Info("cert-manager installation not found")
+	}
+
 	options := ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsServerOptions,
@@ -250,17 +264,6 @@ func main() {
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)
-	}
-
-	certManager, err := isCertManagerInstalled(dc)
-	if err != nil {
-		setupLog.Error(err, "could not determine if cert-manager is installed")
-		os.Exit(1)
-	}
-	if certManager {
-		setupLog.Info("cert-manager installation found")
-	} else {
-		setupLog.Info("cert-manager installation not found")
 	}
 
 	if enableWebhooks {
@@ -336,10 +339,11 @@ func main() {
 		os.Exit(1)
 	}
 	if err = (&clusterguardcontroller.FalconClusterGuardReconciler{
-		Client:        mgr.GetClient(),
-		Reader:        mgr.GetAPIReader(),
-		RuntimeScheme: mgr.GetScheme(),
-		OpenShift:     openShift,
+		Client:               mgr.GetClient(),
+		Reader:               mgr.GetAPIReader(),
+		RuntimeScheme:        mgr.GetScheme(),
+		OpenShift:            openShift,
+		CertManagerInstalled: certManager,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "FalconClusterGuard")
 		os.Exit(1)

@@ -122,11 +122,16 @@ const (
 	ClusterGuardProxyServicePort                    = int32(80)
 	ClusterGuardProxyMountPath                      = "/opt/CrowdStrike/certs"
 
+	// Operator-owned cert-manager objects that issue the API mTLS certificates. The leaf Certificates are named
+	// after their Secrets.
+	ClusterGuardGRPCSelfSignedIssuerName = "falcon-grpc-selfsigned"
+	ClusterGuardGRPCCACertificateName    = "falcon-grpc-ca"
+	ClusterGuardGRPCCAIssuerName         = "falcon-grpc-ca-issuer"
+
 	// Shared between Cluster Guard Controller and Node Sensor modules
 	ClusterGuardComponentName           = "falcon-clusterguard"
 	ClusterGuardNodeSensorComponentName = "node_sensor"
 	ClusterGuardAPIServiceName          = "api"
-	ClusterGuardAPICASecretName         = "falcon-api-ca"
 
 	// app.kubernetes.io name/component values
 	ClusterGuardNodeSensorAppName      = "falcon-sensor"

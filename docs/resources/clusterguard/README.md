@@ -82,6 +82,10 @@ spec:
 | registry.tls.insecure_skip_verify   | (optional) Skip TLS verification when connecting to the container image registry                                                                                                              |
 | registry.tls.caCertificate          | (optional) A string containing an optionally base64-encoded Certificate Authority Chain for connecting to a registry with a self-signed TLS certificate                                       |
 | registry.tls.caCertificateConfigMap | (optional) The name of a ConfigMap containing CA Certificate Authority Chains under keys ending in ".tls" for connecting to a registry with a self-signed TLS certificate (ignored when registry.tls.caCertificate is set) |
+| certManager.enabled                 | (optional) Have cert-manager issue the Falcon Cluster Guard certificates instead of the operator. cert-manager must be installed before the operator starts. Default is `false`. See [Using cert-manager](#using-cert-manager). |
+| certManager.issuerRef.name          | The cert-manager Issuer or ClusterIssuer that issues the admission webhook and Image Analyzer certificates. Required when `certManager.enabled` is `true`. |
+| certManager.issuerRef.kind          | (optional) `Issuer` or `ClusterIssuer`. An `Issuer` must be in the install namespace. Default is `Issuer`. |
+| certManager.issuerRef.group         | (optional) API group of the issuer, for external issuers. Default is `cert-manager.io`. |
 
 #### Image selection order
 The Falcon Cluster Guard image used by all components is chosen in the following order:
@@ -134,7 +138,7 @@ These settings are for internal CrowdStrike testing only.
 | controller.servicePort                     | (optional) Configure the port the controller Service listens on. Default is `443`.                                                                                                                 |
 | controller.containerPort                   | (optional) Configure the port the controller container listens on. Default is `4443`.                                                                                                              |
 | controller.watcherPort                     | (optional) Configure the port the falcon-watcher container listens on. Default is `4080`.                                                                                                          |
-| controller.tls.validity                    | (optional) Configure the validity of the TLS certificate used by the controller.                                                                                                                   |
+| controller.tls.validity                    | (optional) Configure the validity of the TLS certificate used by the controller. In cert-manager mode it sets the duration of the webhook Certificate.                                             |
 | controller.tlsVersionMinimum               | (optional) Minimum TLS version accepted by the webhook server. Valid values: `TLS1.2`, `TLS1.3`. When unset the server default is used.                                                            |
 | controller.domainName                      | (optional) Custom DNS domain suffix for clusters where `<service>.<namespace>.svc` does not resolve (e.g. `testing.io` if `svc.testing.io` is required). When set, the admission webhook is called by URL at `webhook.<installNamespace>.svc.<domainName>` instead of through its Service, and that name is added to the webhook certificate. |
 | controller.resourceQuotaPods               | (optional) Maximum number of pods allowed with the `system-cluster-critical` priority class. Controls the ResourceQuota for the Cluster Guard Controller namespace. Default is `2`.             |
@@ -218,7 +222,7 @@ The Image Analyzer runs in `installNamespace` and uses the top-level `image`, `v
 | imageAnalyzer.registryConfig.credentials              | (optional) Registry secrets in the form of a list of maps. e.g.<pre>- namespace: ns1<br>&nbsp;&nbsp;secretName: mysecretname</pre>To scan OpenShift control plane components, specify the cluster's pull secret: <pre>- namespace: openshift-config<br>&nbsp;&nbsp;secretName: pull-secret</pre> |
 | imageAnalyzer.registryConfig.autoDiscoverCredentials | (optional) Enable auto-discovery of registry credentials from secrets in the cluster. Default is `true`.                                                                                        |
 | imageAnalyzer.iarAgentService.port                    | (optional) HTTPS port for the IAR Agent Service. Default is `8001`.                                                                                                                             |
-| imageAnalyzer.iarAgentService.certExpiration          | (optional) Certificate validity duration in days. Default is `3650`.                                                                                                                            |
+| imageAnalyzer.iarAgentService.certExpiration          | (optional) Certificate validity duration in days. Default is `3650`. In cert-manager mode it sets the duration of the Image Analyzer Certificate.                                               |
 | imageAnalyzer.iarAgentService.domainName              | (optional) Custom DNS domain for services when .svc requires a domain (e.g., if service.my-namespace.svc doesn't resolve and the cluster uses service.my-namespace.svc.testing.io, add testing.io). |
 
 > [!NOTE]
@@ -375,6 +379,44 @@ imagePullSecrets:
   - name: my-pull-secret
 ```
 
+### Using cert-manager
+
+By default the operator creates and signs the Falcon Cluster Guard certificates itself. To have [cert-manager](https://cert-manager.io) issue them instead, set `certManager.enabled` and point `certManager.issuerRef` at an Issuer or ClusterIssuer:
+
+```yaml
+spec:
+  certManager:
+    enabled: true
+    issuerRef:
+      name: my-ca-issuer
+      kind: ClusterIssuer
+```
+
+cert-manager then issues these certificates into the Secrets the operator would otherwise write:
+
+| Certificate and Secret | Used by | Issued by |
+|---|---|---|
+| `falcon-cg-controller-tls` | Admission webhook | `certManager.issuerRef` |
+| `falcon-fcg-iar-tls` | Image Analyzer agent service | `certManager.issuerRef` |
+| `falcon-grpc-ca` | CA for the node sensor connection | Issuer `falcon-grpc-selfsigned` |
+| `falcon-api-tls` | Cluster Guard Controller API server | Issuer `falcon-grpc-ca-issuer` |
+| `falcon-node-sensor-tls` | Node sensor client | Issuer `falcon-grpc-ca-issuer` |
+
+The operator creates the Issuers `falcon-grpc-selfsigned` and `falcon-grpc-ca-issuer` in the install namespace. The node sensor connection always uses this private CA, whatever `issuerRef` names.
+
+Requirements and behavior:
+- **Install cert-manager before the operator starts.** The operator looks for cert-manager once, at startup. If `certManager.enabled` is `true` and cert-manager was not found, the `CertManagerReady` condition is `False` with reason `CertManagerNotInstalled` and nothing is deployed. Install cert-manager, then restart the operator:
+  ```sh
+  kubectl rollout restart deploy/falcon-operator-controller-manager -n falcon-operator
+  ```
+- **Use an issuer that publishes its CA.** cert-manager writes `ca.crt` only when the issuer provides one, as CA and self-signed issuers do. The admission webhook's CA bundle is filled in by the cert-manager CA injector from that `ca.crt`.
+- **Keep the service names under 64 characters.** cert-manager rejects a common name longer than 64 characters. The webhook and Image Analyzer certificates use `<service>.<installNamespace>.svc`, plus `.<domainName>` when `controller.domainName` or `imageAnalyzer.iarAgentService.domainName` is set.
+- **Nothing is deployed until every certificate is issued.** `CertManagerReady` reports the first Certificate that is not Ready and its message. Check them with `kubectl get certificates -n <installNamespace>`.
+- **Renewal needs no restart.** The pods pick up renewed certificates from their mounted Secrets.
+- **Deleting the FalconClusterGuard** removes the Certificates, the Issuers and the Secrets cert-manager wrote. The FalconClusterGuard keeps its finalizer while cert-manager mode is on, so the Secrets are removed before it is gone.
+
+You can turn `certManager.enabled` on or off on a running FalconClusterGuard. Turning it on replaces the operator's certificates with cert-manager's, and turning it off deletes the Certificates and Issuers and goes back to operator-signed certificates. Either way the Cluster Guard Controller and node sensor pods restart once. The Image Analyzer pod does not restart; it picks up the new certificate from its mounted Secret.
+
 ### Uninstall Protection
 
 When uninstall protection is enabled in the Falcon console, the Cluster Guard Controller protects the Falcon workloads in its namespace against deletion and modification. It selects them by the label `crowdstrike.com/install-guard-target`:
@@ -407,6 +449,8 @@ kubectl create -f https://raw.githubusercontent.com/crowdstrike/falcon-operator/
 
 ### Uninstall Steps
 To uninstall Falcon Cluster Guard simply remove the FalconClusterGuard resource. The operator will uninstall Falcon Cluster Guard from the cluster.
+
+In cert-manager mode, the operator also deletes the Certificates and Issuers it created and the Secrets cert-manager wrote for them. Secrets cert-manager wrote for other Certificates are not touched.
 
 ```sh
 kubectl delete falconclusterguard --all

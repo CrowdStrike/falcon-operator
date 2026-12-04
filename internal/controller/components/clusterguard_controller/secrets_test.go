@@ -54,7 +54,7 @@ func TestReconcileTLSSecretDNSNames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, _, a := newCleanupTestController(t)
+			_, _, a := newTestController(t)
 			a.cfg.ClusterGuardControllerConfig.DomainName = tt.domainName
 
 			s, err := a.reconcileTLSSecret(context.Background())
@@ -72,13 +72,13 @@ func TestReconcileTLSSecretDNSNames(t *testing.T) {
 // ValidatingWebhookConfiguration, whose update is what rolls the Deployment onto the new certificate.
 func TestReconcileTLSSecretRegeneratesOnDNSNameChange(t *testing.T) {
 	ctx := context.Background()
-	r, _, a := newCleanupTestController(t)
+	r, _, a := newTestController(t)
 	trueVal := true
 	a.cfg.ClusterGuardControllerConfig.AdmissionControlEnabled = &trueVal
 	stored := func() *corev1.Secret {
 		t.Helper()
 		s := &corev1.Secret{}
-		if err := r.Get(ctx, types.NamespacedName{Name: pkgcommon.ClusterGuardControllerTLSSecretName, Namespace: cleanupTestNamespace}, s); err != nil {
+		if err := r.Get(ctx, types.NamespacedName{Name: pkgcommon.ClusterGuardControllerTLSSecretName, Namespace: testNamespace}, s); err != nil {
 			t.Fatal(err)
 		}
 		return s

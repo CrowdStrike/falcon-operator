@@ -2,6 +2,7 @@ package clusterguard_controller
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -643,5 +644,42 @@ func TestResourceQuotaCustomPods(t *testing.T) {
 	}
 	if pods.Value() != int64(custom) {
 		t.Errorf("expected %d pods, got %d", custom, pods.Value())
+	}
+}
+
+func TestClusterGuardDeploymentAPICAVolume(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		certManager bool
+		wantSecret  string
+		wantItems   []corev1.KeyToPath
+	}{
+		{name: "self-signed", wantSecret: common.ClusterGuardControllerAPICASecretName},
+		{name: "cert-manager", certManager: true, wantSecret: common.ClusterGuardControllerAPITLSSecretName,
+			wantItems: []corev1.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := New(nil, Config{BaseConfig: components.BaseConfig{
+				InstallNamespace:     "falcon-clusterguard",
+				CertManagerInstalled: tt.certManager,
+				CertManager:          falconv1alpha1.FalconClusterGuardCertManager{Enabled: ptr.To(tt.certManager)},
+			}})
+			var found bool
+			for _, v := range a.Deployment().Spec.Template.Spec.Volumes {
+				if v.Secret != nil && (v.Secret.DefaultMode == nil || *v.Secret.DefaultMode != 420) {
+					t.Errorf("volume %s DefaultMode = %v, want 420", v.Name, v.Secret.DefaultMode)
+				}
+				if v.Name != "falcon-api-ca" {
+					continue
+				}
+				found = true
+				if v.Secret.SecretName != tt.wantSecret || !reflect.DeepEqual(v.Secret.Items, tt.wantItems) {
+					t.Errorf("falcon-api-ca = %s %v, want %s %v", v.Secret.SecretName, v.Secret.Items, tt.wantSecret, tt.wantItems)
+				}
+			}
+			if !found {
+				t.Fatal("no falcon-api-ca volume")
+			}
+		})
 	}
 }
