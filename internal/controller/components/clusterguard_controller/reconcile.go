@@ -19,7 +19,6 @@ type Config struct {
 	components.BaseConfig
 	ClusterGuardControllerConfig falconv1alpha1.FalconClusterGuardController
 	ClusterName                  *string
-	RegistryTLS                  falconv1alpha1.RegistryTLSSpec
 }
 
 // ClusterGuardController owns the reconciliation of all clusterguard controller sub-resources.

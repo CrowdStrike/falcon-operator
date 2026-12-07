@@ -39,11 +39,6 @@ type FalconClusterGuardRegistrySpec struct {
 	// +kubebuilder:validation:Enum=crowdstrike;private
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Registry Type",order=1
 	Type FalconClusterGuardRegistryType `json:"type,omitempty"`
-
-	// TLS configures TLS settings for connecting to the container image registry
-	// +optional
-	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Registry TLS Configuration",order=2
-	TLS RegistryTLSSpec `json:"tls,omitempty"`
 }
 
 // FalconBuildStage specifies the CrowdStrike registry build stage to pull images from

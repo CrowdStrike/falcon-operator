@@ -346,7 +346,6 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 		BaseConfig:                   base,
 		ClusterGuardControllerConfig: falconClusterGuard.Spec.ClusterGuardControllerConfig,
 		ClusterName:                  falconClusterGuard.GetClusterName(),
-		RegistryTLS:                  falconClusterGuard.Spec.Registry.TLS,
 	})
 	nodeSensor := node_sensor.New(r, node_sensor.Config{
 		BaseConfig:                    base,

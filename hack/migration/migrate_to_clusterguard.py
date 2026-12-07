@@ -205,7 +205,7 @@ def _translate_registry(src_registry: CommentedMap, fcg: CommentedMap, warnings:
     """Translate RegistrySpec to FalconClusterGuardRegistrySpec.
 
     Old types: crowdstrike, acr, ecr, gcr, openshift  (+ tls, acr_name)
-    New types: crowdstrike, private                    (+ tls only)
+    New types: crowdstrike, private
 
     source is the path of the registry being translated (e.g. "falconAdmission.registry") and
     is used in warnings.
@@ -235,13 +235,11 @@ def _translate_registry(src_registry: CommentedMap, fcg: CommentedMap, warnings:
             f"{source}.type '{old_type}' is unrecognized and was mapped to 'private'"
         )
 
-    if src_registry.get("tls"):
-        dst["tls"] = copy.deepcopy(src_registry["tls"])
-
-    if src_registry.get("acr_name"):
-        warnings.append(
-            f"{source}.acr_name has no equivalent in FalconClusterGuard and was skipped"
-        )
+    for field in ("tls", "acr_name"):
+        if src_registry.get(field):
+            warnings.append(
+                f"{source}.{field} has no equivalent in FalconClusterGuard and was skipped"
+            )
 
     fcg["registry"] = dst
 

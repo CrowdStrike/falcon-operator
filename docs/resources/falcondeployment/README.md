@@ -63,7 +63,7 @@ The FalconDeployment Spec contains fields that are shared by all child component
 | falcon\_api.client\_secret | Required. CrowdStrike API Client Secret |
 | falcon\_api.cloud\_region | CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, us-3, eu-1, us-gov-1, us-gov-2); `autodiscover` cannot be used for us-gov-1 or us-gov-2 |
 | falcon\_api.cid | (Optional) CrowdStrike Falcon CID API override;<br> Required for us-gov-2 |
-| registry.type | (Optional) Type of container registry to be used. Options: acr, ecr, gcr, crowdstrike, openshift |
+| registry.type | (Optional) Type of container registry to be used. Options: acr, ecr, gcr, crowdstrike, openshift. The `registry` settings are passed to the admission controller, image analyzer, and container sensor. FalconClusterGuard does not use them; set `falconClusterGuard.registry` instead. |
 | registry.acr\_name | (Optional) (Azure only) Name of the Azure Container Registry for Falcon Container push |
 | registry.tls.caCertificate | (Optional) CA Certificate bundle as a string or base64 encoded string |
 | registry.tls.caCertificateConfigMap | (Optional) Name of ConfigMap containing CA Certificate bundle |
@@ -372,6 +372,7 @@ The script warns about fields with no direct equivalent:
 - `falconAdmission.admissionConfig.deployWatcher: false` — the Cluster Guard Controller always runs the watcher container, so the script sets `controller.watcherEnabled`, `snapshotsEnabled`, and `configMapWatcherEnabled` to `false` instead
 - `falconImageAnalyzer.imageAnalyzerConfig.kac` — no equivalent in FalconClusterGuard
 - `registry` types other than `crowdstrike` — see the registry note below
+- `registry.tls` and `registry.acr_name` — no equivalent in FalconClusterGuard. The container runtime on each node pulls the Cluster Guard image, so configure registry CAs there.
 
 ### Image registry changes
 

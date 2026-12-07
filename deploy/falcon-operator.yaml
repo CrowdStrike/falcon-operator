@@ -2980,24 +2980,6 @@ spec:
                   PRERELASE - review if we need to rename this.
                   Registry configures the container image registry used for the Cluster Guard image.
                 properties:
-                  tls:
-                    description: TLS configures TLS settings for connecting to the
-                      container image registry
-                    properties:
-                      caCertificate:
-                        description: Allow for users to provide a CA Cert Bundle,
-                          as either a string or base64 encoded string
-                        type: string
-                      caCertificateConfigMap:
-                        description: Allow for users to provide a ConfigMap containing
-                          a CA Cert Bundle under a key ending in .crt
-                        type: string
-                      insecure_skip_verify:
-                        description: Allow pushing to docker registries over HTTPS
-                          with failed TLS verification. Note that this does not affect
-                          other TLS connections.
-                        type: boolean
-                    type: object
                   type:
                     default: crowdstrike
                     description: Type specifies whether to use CrowdStrike's registry
@@ -8624,24 +8606,6 @@ spec:
                       PRERELASE - review if we need to rename this.
                       Registry configures the container image registry used for the Cluster Guard image.
                     properties:
-                      tls:
-                        description: TLS configures TLS settings for connecting to
-                          the container image registry
-                        properties:
-                          caCertificate:
-                            description: Allow for users to provide a CA Cert Bundle,
-                              as either a string or base64 encoded string
-                            type: string
-                          caCertificateConfigMap:
-                            description: Allow for users to provide a ConfigMap containing
-                              a CA Cert Bundle under a key ending in .crt
-                            type: string
-                          insecure_skip_verify:
-                            description: Allow pushing to docker registries over HTTPS
-                              with failed TLS verification. Note that this does not
-                              affect other TLS connections.
-                            type: boolean
-                        type: object
                       type:
                         default: crowdstrike
                         description: Type specifies whether to use CrowdStrike's registry

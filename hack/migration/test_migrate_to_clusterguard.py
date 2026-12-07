@@ -436,15 +436,16 @@ def test_admission_registry_openshift_mapped_to_private():
     assert any("openshift" in w and "mapped to 'private'" in w for w in warnings)
 
 
-def test_admission_registry_tls_preserved():
-    spec, _ = run("""\
+def test_admission_registry_tls_skipped_with_warning():
+    spec, warnings = run("""\
   falconAdmission:
     registry:
       type: ecr
       tls:
         insecure_skip_verify: true
 """)
-    assert spec["falconClusterGuard"]["registry"]["tls"]["insecure_skip_verify"] is True
+    assert "tls" not in spec["falconClusterGuard"]["registry"]
+    assert any("falconAdmission.registry.tls" in w and "no equivalent" in w for w in warnings)
 
 
 def test_admission_registry_acr_name_skipped_with_warning():
@@ -1374,7 +1375,7 @@ def test_fd_registry_applied_when_admission_deployed():
 """)
     fcg = spec["falconClusterGuard"]
     assert fcg["registry"]["type"] == "private"
-    assert fcg["registry"]["tls"]["insecure_skip_verify"] is True
+    assert "tls" not in fcg["registry"]
     assert spec["registry"]["type"] == "ecr"
     assert any("FalconDeployment spec.registry.type 'ecr'" in w for w in warnings)
 

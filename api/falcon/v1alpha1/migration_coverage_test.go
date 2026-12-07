@@ -334,7 +334,7 @@ func TestMigrationScriptFieldCoverage(t *testing.T) {
 		{
 			name:   "FalconClusterGuardRegistrySpec",
 			typ:    reflect.TypeFor[falconv1alpha1.FalconClusterGuardRegistrySpec](),
-			fields: []string{"tls", "type"},
+			fields: []string{"type"},
 		},
 	}
 
@@ -496,12 +496,6 @@ func TestMigrationScriptVerbatimCopies(t *testing.T) {
 				"serviceAccount", "resources", "azureConfigPath", "priorityClass", "updateStrategy", "sizeLimit",
 				"mountPath", "clusterName", "exclusions", "registryConfig", "debug", "logVerbosity", "iarAgentService",
 			},
-		},
-		{
-			name:   "RegistrySpec to FalconClusterGuardRegistrySpec",
-			src:    reflect.TypeFor[falconv1alpha1.RegistrySpec](),
-			dst:    reflect.TypeFor[falconv1alpha1.FalconClusterGuardRegistrySpec](),
-			fields: []string{"tls"},
 		},
 	}
 
