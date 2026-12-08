@@ -1008,6 +1008,93 @@ def test_admission_not_deployed_leaves_admission_control_unset():
     assert "admissionControlEnabled" not in spec["falconClusterGuard"].get("controller", {})
 
 
+# Exported manifests carry a CRD-defaulted sub-spec for every component, deployed or not.
+_EXPORTED_FALCON_ADMISSION = """\
+  falconAdmission:
+    installNamespace: falcon-kac
+    resourcequota:
+      pods: "2"
+    falcon:
+      tags: [kac]
+    admissionConfig:
+      admissionControlEnabled: true
+      replicas: 2
+      failurePolicy: Ignore
+"""
+
+
+def test_undeployed_admission_sub_spec_not_migrated():
+    spec, _ = run("  deployNodeSensor: true\n  deployAdmissionController: false\n" + _EXPORTED_FALCON_ADMISSION)
+    fcg = spec["falconClusterGuard"]
+    assert "controller" not in fcg
+    assert "installNamespace" not in fcg
+    assert "falcon" not in fcg
+    assert "falconAdmission" not in spec
+
+
+def test_undeployed_admission_sub_spec_warned():
+    _, warnings = run("  deployAdmissionController: false\n" + _EXPORTED_FALCON_ADMISSION)
+    assert any(
+        w == "falconAdmission was not migrated because deployAdmissionController is false" for w in warnings
+    )
+
+
+def test_undeployed_node_sensor_sub_spec_not_migrated():
+    spec, warnings = run("""\
+  deployNodeSensor: false
+  falconNodeSensor:
+    installNamespace: falcon-system
+    falcon:
+      tags: [daemonset]
+    node:
+      backend: kernel
+      tolerations:
+      - key: master
+        operator: Exists
+""")
+    fcg = spec["falconClusterGuard"]
+    assert fcg["nodeSensor"] == {"enabled": False}
+    assert "installNamespace" not in fcg
+    assert "falcon" not in fcg
+    assert spec["falconNodeSensor"] == {"node": {"disableCleanup": True}}
+    assert any(w == "falconNodeSensor was not migrated because deployNodeSensor is false" for w in warnings)
+
+
+def test_undeployed_image_analyzer_sub_spec_not_migrated():
+    spec, warnings = run("""\
+  deployImageAnalyzer: false
+  falconImageAnalyzer:
+    installNamespace: falcon-iar
+    imageAnalyzerConfig:
+      imagePullPolicy: Always
+      priorityClass:
+        name: iar-pc
+""")
+    fcg = spec["falconClusterGuard"]
+    assert "imageAnalyzer" not in fcg
+    assert "installNamespace" not in fcg
+    assert "imagePullPolicy" not in fcg
+    assert "falconImageAnalyzer" not in spec
+    assert any(w == "falconImageAnalyzer was not migrated because deployImageAnalyzer is false" for w in warnings)
+
+
+def test_undeployed_empty_sub_spec_not_warned():
+    _, warnings = run("  deployAdmissionController: false\n  falconAdmission: {}\n")
+    assert not any("falconAdmission was not migrated" in w for w in warnings)
+
+
+def test_undeployed_admission_install_namespace_does_not_win_over_deployed_image_analyzer():
+    spec, _ = run("""\
+  deployNodeSensor: false
+  deployAdmissionController: false
+  falconAdmission:
+    installNamespace: falcon-kac
+  falconImageAnalyzer:
+    installNamespace: falcon-iar
+""")
+    assert spec["falconClusterGuard"]["installNamespace"] == "falcon-iar"
+
+
 def test_node_only_leaves_admission_control_unset():
     spec, _ = run("""\
   deployNodeSensor: true

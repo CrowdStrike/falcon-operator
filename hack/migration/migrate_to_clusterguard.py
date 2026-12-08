@@ -18,7 +18,8 @@ FalconDeployment always takes precedence:
 Deploy flags:
   A deploy* flag left out of a FalconDeployment takes its CRD default: deployContainerSensor is
   false, the others are true. A FalconDeployment assembled only from standalone CRs deploys just
-  those CRs.
+  those CRs. The sub-spec of a component that is not deployed is dropped with a warning instead of
+  migrated, since exported manifests fill it with CRD defaults.
 
 Shared credentials:
   falcon_api and falconSecret from a deployed component's sub-spec merge key by key over the
@@ -756,6 +757,16 @@ def migrate(doc: CommentedMap, warnings: list) -> None:
 
     # Credentials stay at the FalconDeployment top level; the controller passes them to FalconClusterGuard.
     _promote_credentials(spec, deployed, warnings)
+
+    # Skip undeployed sub-specs: the controller ignores them and the CRD fills them with defaults.
+    # _promote_credentials already warns about their credentials.
+    for kind, (sub_key, flag) in _KINDS.items():
+        sub = spec.get(sub_key)
+        if kind == "FalconContainer" or deployed[flag] or not isinstance(sub, dict):
+            continue
+        if any(k not in _SHARED_FIELDS for k in sub):
+            warnings.append(f"{sub_key} was not migrated because {flag} is false")
+        del spec[sub_key]
 
     node_sensor = spec.get("falconNodeSensor")
     if node_sensor:
