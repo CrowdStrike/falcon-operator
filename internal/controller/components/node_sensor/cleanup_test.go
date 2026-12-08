@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	schedulingv1 "k8s.io/api/scheduling/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -438,6 +439,50 @@ func TestCleanup_UsesImageOfExistingDaemonSet(t *testing.T) {
 	}
 }
 
+func TestCleanup_UsesSchedulingOfExistingDaemonSet(t *testing.T) {
+	ctx := context.Background()
+	tolerations := []corev1.Toleration{{Key: "node-role.kubernetes.io/control-plane", Effect: corev1.TaintEffectNoSchedule}}
+	r, owner, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
+		Tolerations:  &tolerations,
+		NodeAffinity: excludeNodePoolAffinity("host-sensor"),
+	})
+	if _, err := n.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+
+	// The spec no longer matches where the sensor ran, for example because it changed in the same update that
+	// disabled the node sensor.
+	cfg := baseConfig(cleanupTestNamespace, owner)
+	cfg.Status = &owner.Status
+	deleting := New(r, cfg)
+
+	for _, pass := range []string{"from the sensor DaemonSet", "from the cleanup DaemonSet once the sensor DaemonSet is gone"} {
+		if _, err := deleting.Cleanup(ctx); err != nil {
+			t.Fatalf("%s: Cleanup() error: %v", pass, err)
+		}
+		ds := &appsv1.DaemonSet{}
+		if err := r.Get(ctx, client.ObjectKeyFromObject(n.cleanupDaemonSetRef()), ds); err != nil {
+			t.Fatal(err)
+		}
+		spec := ds.Spec.Template.Spec
+		if spec.Affinity == nil || !equality.Semantic.DeepEqual(*spec.Affinity.NodeAffinity, excludeNodePoolAffinity("host-sensor")) {
+			t.Errorf("%s: cleanup DaemonSet affinity = %v, want the sensor DaemonSet's", pass, spec.Affinity)
+		}
+		if !equality.Semantic.DeepEqual(spec.Tolerations, tolerations) {
+			t.Errorf("%s: cleanup DaemonSet tolerations = %v, want %v", pass, spec.Tolerations, tolerations)
+		}
+	}
+}
+
+// excludeNodePoolAffinity keeps pods off the nodes of pool.
+func excludeNodePoolAffinity(pool string) corev1.NodeAffinity {
+	return corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+		NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{
+			Key: "pool", Operator: corev1.NodeSelectorOpNotIn, Values: []string{pool},
+		}}}},
+	}}
+}
+
 func TestCleanup_NoSensorDaemonSetSkipsNodeCleanup(t *testing.T) {
 	r, _, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
 
@@ -473,12 +518,18 @@ func TestCleanup_KeepsDaemonSetNotControlledByOwner(t *testing.T) {
 
 func TestCleanupDaemonSet_MatchesSensorSchedulingAndPullSecrets(t *testing.T) {
 	tolerations := []corev1.Toleration{{Key: "node-role.kubernetes.io/control-plane", Effect: corev1.TaintEffectNoSchedule}}
-	_, _, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{Tolerations: &tolerations})
+	_, _, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
+		Tolerations:  &tolerations,
+		NodeAffinity: excludeNodePoolAffinity("host-sensor"),
+	})
 	n.cfg.ImagePullSecrets = []corev1.LocalObjectReference{{Name: pkgcommon.FalconPullSecretName}}
 
 	spec := n.cleanupDaemonSet().Spec.Template.Spec
 	if len(spec.Tolerations) != 1 || spec.Tolerations[0].Key != tolerations[0].Key {
 		t.Errorf("expected cleanup DaemonSet tolerations %v, got %v", tolerations, spec.Tolerations)
+	}
+	if spec.Affinity == nil || !equality.Semantic.DeepEqual(*spec.Affinity.NodeAffinity, excludeNodePoolAffinity("host-sensor")) {
+		t.Errorf("expected cleanup DaemonSet node affinity to match the sensor's, got %v", spec.Affinity)
 	}
 	if len(spec.ImagePullSecrets) != 1 || spec.ImagePullSecrets[0].Name != pkgcommon.FalconPullSecretName {
 		t.Errorf("expected cleanup DaemonSet pull secret %q, got %v", pkgcommon.FalconPullSecretName, spec.ImagePullSecrets)

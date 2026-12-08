@@ -144,15 +144,14 @@ func (n *NodeSensor) Cleanup(ctx context.Context) (ctrl.Result, error) {
 }
 
 // runNodeCleanup deletes the sensor DaemonSet and runs node cleanup, requeueing until every cleanup pod has finished
-// or failed to start. The cleanup DaemonSet takes its image, pull policy and pull secrets from existing, the sensor
-// DaemonSet or, once that is gone, the cleanup DaemonSet. Cleanup then uses the image already on the nodes, and does
-// not depend on resolving the image from the FalconClusterGuard spec, which can fail while it is being deleted.
+// or failed to start. The cleanup DaemonSet copies its settings from existing (the sensor DaemonSet, or the cleanup
+// DaemonSet once that is gone), since resolving them from the spec can fail during deletion.
 func (n *NodeSensor) runNodeCleanup(ctx context.Context, existing *appsv1.DaemonSet) (ctrl.Result, error) {
 	if n.skipNodeCleanup() {
 		n.r.GetLog().Info("Skipping node cleanup because it is disabled", "disableCleanup", true)
 		return ctrl.Result{}, components.DeleteOwned(ctx, n.r, n.cfg.Owner, n.sensorDaemonSetRef(), n.cleanupDaemonSetRef())
 	}
-	if err := n.useImageOf(ctx, existing); err != nil {
+	if err := n.useSettingsOf(ctx, existing); err != nil {
 		return ctrl.Result{}, err
 	}
 	done, err := n.finalize(ctx)
@@ -165,9 +164,9 @@ func (n *NodeSensor) runNodeCleanup(ctx context.Context, existing *appsv1.Daemon
 	return ctrl.Result{}, nil
 }
 
-// useImageOf sets the image, pull policy and pull secrets in the config from the pods of ds. The sensor DaemonSet
-// gets its pull secrets through its ServiceAccount rather than the pod spec, so those are read from there.
-func (n *NodeSensor) useImageOf(ctx context.Context, ds *appsv1.DaemonSet) error {
+// useSettingsOf copies the image, pull settings, tolerations and node affinity of ds into the config. The sensor
+// DaemonSet's pull secrets are on its ServiceAccount, so they are read from there.
+func (n *NodeSensor) useSettingsOf(ctx context.Context, ds *appsv1.DaemonSet) error {
 	spec := ds.Spec.Template.Spec
 	if len(spec.Containers) == 0 {
 		return nil
@@ -175,6 +174,11 @@ func (n *NodeSensor) useImageOf(ctx context.Context, ds *appsv1.DaemonSet) error
 	n.cfg.Image = spec.Containers[0].Image
 	n.cfg.ImagePullPolicy = spec.Containers[0].ImagePullPolicy
 	n.cfg.ImagePullSecrets = spec.ImagePullSecrets
+	n.cfg.NodeSensor.Tolerations = &spec.Tolerations
+	n.cfg.NodeSensor.NodeAffinity = corev1.NodeAffinity{}
+	if spec.Affinity != nil && spec.Affinity.NodeAffinity != nil {
+		n.cfg.NodeSensor.NodeAffinity = *spec.Affinity.NodeAffinity
+	}
 	if len(spec.ImagePullSecrets) > 0 || spec.ServiceAccountName == "" {
 		return nil
 	}

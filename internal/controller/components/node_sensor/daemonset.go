@@ -204,10 +204,7 @@ func (n *NodeSensor) daemonSet() (*appsv1.DaemonSet, error) {
 		})
 	}
 
-	if nodeSpec.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil ||
-		len(nodeSpec.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution) > 0 {
-		podSpec.Affinity = &corev1.Affinity{NodeAffinity: &nodeSpec.NodeAffinity}
-	}
+	podSpec.Affinity = n.affinity()
 
 	if nodeSpec.DNSConfig != nil {
 		podSpec.DNSConfig = nodeSpec.DNSConfig
@@ -272,6 +269,15 @@ func (n *NodeSensor) daemonSet() (*appsv1.DaemonSet, error) {
 	}, nil
 }
 
+// affinity returns the node affinity of the sensor and cleanup DaemonSets, or nil when none is set.
+func (n *NodeSensor) affinity() *corev1.Affinity {
+	na := n.cfg.NodeSensor.NodeAffinity
+	if na.RequiredDuringSchedulingIgnoredDuringExecution == nil && len(na.PreferredDuringSchedulingIgnoredDuringExecution) == 0 {
+		return nil
+	}
+	return &corev1.Affinity{NodeAffinity: &na}
+}
+
 // cleanupDaemonSet builds the cleanup DaemonSet that removes
 // /opt/CrowdStrike from each node during FalconClusterGuard finalization.
 func (n *NodeSensor) cleanupDaemonSet() *appsv1.DaemonSet {
@@ -294,7 +300,7 @@ func (n *NodeSensor) cleanupDaemonSet() *appsv1.DaemonSet {
 	allowPrivilegeEscalation := true
 	disallowPrivilegeEscalation := false
 
-	// Match the sensor DaemonSet so cleanup runs on every node the sensor ran on,
+	// Match the sensor DaemonSet so cleanup runs on every node the sensor ran on, and only there,
 	// and can pull the image without relying on the cleanup ServiceAccount.
 	tolerations := []corev1.Toleration{}
 	if n.cfg.NodeSensor.Tolerations != nil {
@@ -327,6 +333,7 @@ func (n *NodeSensor) cleanupDaemonSet() *appsv1.DaemonSet {
 					TerminationGracePeriodSeconds: &terminationGracePeriod,
 					HostPID:                       true,
 					Tolerations:                   tolerations,
+					Affinity:                      n.affinity(),
 					ImagePullSecrets:              n.cfg.ImagePullSecrets,
 					NodeSelector: map[string]string{
 						"kubernetes.io/os": "linux",
