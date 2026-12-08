@@ -15,6 +15,3 @@ spec:
     client_id: PLEASE_FILL_IN
     client_secret: PLEASE_FILL_IN
     cloud_region: autodiscover
-  deployNodeSensor: false
-  deployContainerSensor: false
-  deployClusterGuard: true

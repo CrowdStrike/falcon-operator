@@ -59,6 +59,12 @@ var (
 		metadataName:  "falcon-container-sensor",
 		componentName: "container_sensor",
 	}
+	fcgSidecarConfig = crConfig{
+		kind:          "FalconContainer",
+		namespace:     "falcon-container",
+		metadataName:  "falcon-container-sensor",
+		componentName: "container_sensor",
+	}
 	secretConfig = crConfig{
 		namespace: falconSecretNamespace,
 	}
@@ -69,15 +75,21 @@ var (
 	}
 	fcgConfig = crConfig{
 		kind:          "FalconClusterGuard",
-		namespace:     "falcon-sensor",
+		namespace:     "falcon-system",
 		metadataName:  "falcon-clusterguard",
 		componentName: "falcon-clusterguard",
 	}
 	fcgNodeConfig = crConfig{
 		kind:          "FalconClusterGuard",
-		namespace:     "falcon-sensor",
+		namespace:     "falcon-system",
 		metadataName:  "falcon-clusterguard",
 		componentName: "node_sensor",
+	}
+	fcgIarConfig = crConfig{
+		kind:          "FalconClusterGuard",
+		namespace:     "falcon-system",
+		metadataName:  "falcon-clusterguard",
+		componentName: "fcg-iar",
 	}
 	projectDir, _ = utils.GetProjectDir()
 	crApply       = crOperation{command: "apply", action: "creating"}

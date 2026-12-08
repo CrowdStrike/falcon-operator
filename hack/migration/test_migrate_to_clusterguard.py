@@ -15,7 +15,7 @@ from ruamel.yaml.comments import CommentedMap
 sys.path.insert(0, os.path.dirname(__file__))
 from migrate_to_clusterguard import (
     migrate, migrate_node_sensor, migrate_admission, migrate_image_analyzer,
-    load_files, assemble, apply_overrides, main, _peek_ac_iar_defaults,
+    load_files, assemble, apply_overrides, main, _peek_ac_iar_defaults, _peek_components,
 )
 
 
@@ -65,7 +65,8 @@ def test_node_sensor_enabled_false_when_deploy_node_sensor_false():
 
 
 def test_node_sensor_enabled_false_when_no_node_sensor_in_input():
-    result = assemble(make_deployment(""), {}, "falcon", [])
+    crs = {"FalconAdmission": load("installNamespace: falcon-kac")}
+    result = assemble(None, crs, "falcon", [])
     assert result["spec"]["falconClusterGuard"]["nodeSensor"]["enabled"] is False
 
 
@@ -91,6 +92,253 @@ def test_wrong_kind_skipped():
     assert "deployClusterGuard" not in doc
 
 
+# ── deploy flags left out of the input use the CRD defaults ─────────────────
+
+def test_image_analyzer_enabled_when_deploy_flag_absent():
+    """deployImageAnalyzer defaults to true, so a FalconDeployment without it runs an image analyzer."""
+    spec, _ = run("  deployNodeSensor: true")
+    assert spec["falconClusterGuard"]["imageAnalyzer"]["enabled"] is True
+    assert spec["deployImageAnalyzer"] is False
+
+
+def test_assemble_fd_without_image_analyzer_flag_keeps_image_analyzer():
+    result = assemble(make_deployment("  deployNodeSensor: true"), {}, "falcon", [])
+    assert result["spec"]["falconClusterGuard"]["imageAnalyzer"]["enabled"] is True
+
+
+def test_node_sensor_enabled_when_deploy_flag_absent():
+    """deployNodeSensor defaults to true, so a FalconDeployment without it runs a node sensor."""
+    spec, _ = run("""\
+  falconNodeSensor:
+    installNamespace: falcon-system
+""")
+    assert spec["falconClusterGuard"].get("nodeSensor", {}).get("enabled") is not False
+    assert spec["falconClusterGuard"]["installNamespace"] == "falcon-system"
+    assert spec["deployNodeSensor"] is False
+
+
+def test_admission_control_enabled_when_deploy_flag_absent():
+    """deployAdmissionController defaults to true, so a FalconDeployment without it runs an admission controller."""
+    spec, _ = run("""\
+  falconAdmission:
+    installNamespace: falcon-kac
+""")
+    assert spec["falconClusterGuard"]["controller"]["admissionControlEnabled"] is True
+    assert spec["deployAdmissionController"] is False
+
+
+def test_container_sensor_stays_disabled_when_deploy_flag_absent():
+    """deployContainerSensor defaults to false; enabling it would deploy the sidecar injector."""
+    spec, _ = run("""\
+  falconContainerSensor:
+    injector:
+      replicas: 2
+""")
+    assert spec.get("deployContainerSensor") is not True
+
+
+def test_assemble_fd_container_sub_spec_without_flag_stays_disabled():
+    fd_doc = make_deployment("  falconContainerSensor:\n    injector:\n      replicas: 2")
+    result = assemble(fd_doc, {}, "falcon", [])
+    assert result["spec"]["deployContainerSensor"] is False
+    assert result["spec"]["falconContainerSensor"]["injector"]["replicas"] == 2
+
+
+def test_container_sensor_stays_enabled_when_deploy_flag_true():
+    spec, _ = run("  deployContainerSensor: true\n  falconContainerSensor:\n    injector:\n      replicas: 2")
+    assert spec["deployContainerSensor"] is True
+
+
+# ── credentials and falcon settings merge like the FalconDeployment controller ──
+
+def test_deployed_sub_spec_falcon_secret_overrides_defaulted_top_level():
+    """Exported manifests always contain falconSecret.enabled: false, which never overrides a real secret."""
+    spec, warnings = run("""\
+  falconSecret:
+    enabled: false
+  deployNodeSensor: true
+  falconNodeSensor:
+    falconSecret:
+      enabled: true
+      namespace: falcon-secrets
+      secretName: creds
+""")
+    assert spec["falconSecret"] == {"enabled": True, "namespace": "falcon-secrets", "secretName": "creds"}
+    assert not any("falconSecret" in w for w in warnings)
+
+
+def test_deployed_sub_spec_falcon_api_overrides_top_level_key_by_key():
+    spec, _ = run("""\
+  falcon_api:
+    client_id: from-fd
+    cloud_region: us-2
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon_api:
+      client_id: from-node
+""")
+    assert spec["falcon_api"] == {"client_id": "from-node", "cloud_region": "us-2"}
+    assert "falcon_api" not in spec["falconClusterGuard"]
+
+
+def test_defaulted_sub_spec_falcon_secret_does_not_override_top_level():
+    spec, warnings = run("""\
+  falconSecret:
+    enabled: true
+    namespace: falcon-secrets
+    secretName: creds
+  deployNodeSensor: true
+  falconNodeSensor:
+    falconSecret:
+      enabled: false
+""")
+    assert spec["falconSecret"]["enabled"] is True
+    assert not any("falconSecret" in w for w in warnings)
+
+
+def test_admission_falcon_secret_not_blocked_by_defaulted_node_sensor_secret():
+    spec, _ = run("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    falconSecret:
+      enabled: false
+  deployAdmissionController: true
+  falconAdmission:
+    falconSecret:
+      enabled: true
+      namespace: falcon-secrets
+      secretName: creds
+""")
+    assert spec["falconSecret"] == {"enabled": True, "namespace": "falcon-secrets", "secretName": "creds"}
+
+
+def test_conflicting_credentials_keep_first_component_without_leaking_values():
+    spec, warnings = run("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon_api:
+      client_id: shared-id
+      client_secret: node-secret-value
+  deployAdmissionController: true
+  falconAdmission:
+    falcon_api:
+      client_id: shared-id
+      client_secret: admission-secret-value
+""")
+    assert spec["falcon_api"]["client_secret"] == "node-secret-value"
+    assert any("falconAdmission.falcon_api.client_secret was not copied" in w for w in warnings)
+    assert not any("secret-value" in w for w in warnings)
+
+
+def test_credentials_from_undeployed_component_skipped_with_warning():
+    spec, warnings = run("""\
+  deployAdmissionController: false
+  falconAdmission:
+    falcon_api:
+      client_id: unused
+""")
+    assert "falcon_api" not in spec
+    assert any("falconAdmission.falcon_api" in w and "not deployed" in w for w in warnings)
+
+
+def test_container_sensor_warned_when_top_level_credentials_change():
+    """The container sensor stays on the FalconDeployment and reads the same top-level credentials."""
+    _, warnings = run("""\
+  falcon_api:
+    client_id: from-fd
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon_api:
+      client_id: from-node
+  deployContainerSensor: true
+""")
+    assert any("spec.falcon_api" in w and "falconContainerSensor" in w for w in warnings)
+
+
+def test_falcon_merged_key_by_key_skipping_crd_defaults():
+    """Exported manifests always contain falcon.apd: false and falcon.trace: none."""
+    spec, warnings = run("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon:
+      apd: false
+      trace: none
+  deployAdmissionController: true
+  falconAdmission:
+    falcon:
+      cid: ABCD-1
+      tags:
+        - kac
+""")
+    assert spec["falconClusterGuard"]["falcon"] == {"cid": "ABCD-1", "tags": ["kac"]}
+    assert not any("falcon." in w for w in warnings)
+
+
+def test_falcon_conflict_keeps_node_sensor_value_with_warning():
+    spec, warnings = run("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon:
+      cid: NODE-1
+  deployAdmissionController: true
+  falconAdmission:
+    falcon:
+      cid: KAC-1
+      tags:
+        - kac
+""")
+    assert spec["falconClusterGuard"]["falcon"] == {"cid": "NODE-1", "tags": ["kac"]}
+    assert any("falconAdmission.falcon.cid was not copied" in w for w in warnings)
+    assert not any("KAC-1" in w for w in warnings)
+
+
+def test_assemble_crd_secret_not_blocked_by_defaulted_fd_secret():
+    fd_doc = make_deployment("  falconSecret:\n    enabled: false\n  deployNodeSensor: false")
+    crs = {"FalconNodeSensor": load("falconSecret:\n  enabled: true\n  namespace: falcon-secrets\n  secretName: creds")}
+    warnings = []
+    result = assemble(fd_doc, crs, "falcon", warnings)
+    assert result["spec"]["falconSecret"] == {"enabled": True, "namespace": "falcon-secrets", "secretName": "creds"}
+    assert not any("falconSecret" in w for w in warnings)
+
+
+def test_assemble_fd_top_level_credentials_win_over_crd_key_by_key():
+    fd_doc = make_deployment("  falcon_api:\n    client_id: from-fd\n  deployNodeSensor: false")
+    crs = {"FalconNodeSensor": load("falcon_api:\n  client_id: from-cr\n  client_secret: cr-secret-value")}
+    warnings = []
+    result = assemble(fd_doc, crs, "falcon", warnings)
+    assert result["spec"]["falcon_api"] == {"client_id": "from-fd", "client_secret": "cr-secret-value"}
+    assert any("FalconNodeSensor.falcon_api.client_id was not copied" in w for w in warnings)
+
+
+def test_peek_iar_default_true_for_fd_without_image_analyzer_flag(tmp_path):
+    p = tmp_path / "fd.yaml"
+    p.write_text("kind: FalconDeployment\nmetadata:\n  name: fd\nspec:\n  deployNodeSensor: true\n")
+    _, iar_default, _, _ = _peek_ac_iar_defaults([str(p)])
+    assert iar_default is True
+
+
+def test_peek_ac_default_true_for_fd_without_admission_flag(tmp_path):
+    p = tmp_path / "fd.yaml"
+    p.write_text("kind: FalconDeployment\nmetadata:\n  name: fd\nspec:\n  falconAdmission:\n    installNamespace: ns\n")
+    ac_default, _, _, _ = _peek_ac_iar_defaults([str(p)])
+    assert ac_default is True
+
+
+def test_peek_components_uses_crd_defaults_for_absent_flags(tmp_path):
+    p = tmp_path / "fd.yaml"
+    p.write_text(
+        "kind: FalconDeployment\nmetadata:\n  name: fd\nspec:\n"
+        "  falconNodeSensor:\n    installNamespace: ns\n"
+        "  falconContainerSensor:\n    injector:\n      replicas: 2\n"
+    )
+    assert _peek_components([str(p)]) == {
+        "FalconNodeSensor": True,
+        "FalconAdmission": True,
+        "FalconContainerSensor": False,
+        "FalconImageAnalyzer": True,
+    }
+
+
 # ── node sensor: top-level promotion ─────────────────────────────────────────
 
 def test_node_sensor_install_namespace_promoted():
@@ -104,6 +352,7 @@ def test_node_sensor_install_namespace_promoted():
 def test_node_sensor_falcon_api_moved_to_fd_top_level():
     """The FalconDeployment controller passes its own falcon_api to FCG, so it must not be under falconClusterGuard."""
     spec, _ = run("""\
+  deployNodeSensor: true
   falconNodeSensor:
     falcon_api:
       client_id: abc
@@ -113,23 +362,11 @@ def test_node_sensor_falcon_api_moved_to_fd_top_level():
     assert "falcon_api" not in spec["falconClusterGuard"]
 
 
-def test_fd_falcon_api_wins_over_sub_spec_with_warning():
-    spec, warnings = run("""\
-  falcon_api:
-    client_id: from-fd
-  falconNodeSensor:
-    falcon_api:
-      client_id: from-node
-""")
-    assert spec["falcon_api"]["client_id"] == "from-fd"
-    assert "falcon_api" not in spec["falconClusterGuard"]
-    assert any("falconNodeSensor.falcon_api was not copied" in w for w in warnings)
-
-
 def test_fd_falcon_api_matching_sub_spec_no_warning():
     _, warnings = run("""\
   falcon_api:
     client_id: same
+  deployNodeSensor: true
   falconNodeSensor:
     falcon_api:
       client_id: same
@@ -161,6 +398,7 @@ def test_node_sensor_falcon_cloud_stripped_with_warning():
 
 def test_node_sensor_falcon_secret_moved_to_fd_top_level():
     spec, _ = run("""\
+  deployNodeSensor: true
   falconNodeSensor:
     falconSecret:
       enabled: true
@@ -377,6 +615,7 @@ def test_admission_install_namespace_promoted():
 
 def test_admission_falcon_api_moved_to_fd_top_level():
     spec, _ = run("""\
+  deployAdmissionController: true
   falconAdmission:
     falcon_api:
       client_id: def
@@ -771,6 +1010,7 @@ def test_admission_not_deployed_leaves_admission_control_unset():
 def test_node_only_leaves_admission_control_unset():
     spec, _ = run("""\
   deployNodeSensor: true
+  deployAdmissionController: false
   falconNodeSensor:
     installNamespace: falcon-system
 """)
@@ -880,16 +1120,18 @@ def test_node_sensor_wins_install_namespace_conflict():
 
 def test_node_sensor_wins_falcon_api_conflict():
     spec, warnings = run("""\
+  deployNodeSensor: true
   falconNodeSensor:
     falcon_api:
       client_id: from-node
+  deployAdmissionController: true
   falconAdmission:
     falcon_api:
       client_id: from-admission
 """)
     assert spec["falcon_api"]["client_id"] == "from-node"
     assert "falcon_api" not in spec["falconClusterGuard"]
-    assert any("falconAdmission.falcon_api was not copied" in w for w in warnings)
+    assert any("falconAdmission.falcon_api.client_id was not copied" in w for w in warnings)
 
 
 def test_component_images_never_set_fcg_image():
@@ -1056,12 +1298,14 @@ def test_assemble_fd_deploy_false_accepts_standalone_crd():
     assert result["spec"]["falconClusterGuard"]["installNamespace"] == "from-standalone"
 
 
-def test_assemble_fd_deploy_absent_accepts_standalone_crd():
+def test_assemble_fd_deploy_absent_ignores_standalone_crd():
+    """An absent deployNodeSensor defaults to true, so the FalconDeployment already deploys a node sensor."""
     fd_doc = _make_fd_doc("")
     crs = {"FalconNodeSensor": _make_cr_spec("installNamespace: from-standalone")}
     warnings = []
     result = assemble(fd_doc, crs, "falcon", warnings)
-    assert result["spec"]["falconClusterGuard"]["installNamespace"] == "from-standalone"
+    assert result["spec"]["falconClusterGuard"].get("installNamespace") != "from-standalone"
+    assert any("FalconNodeSensor" in w and "ignored" in w for w in warnings)
 
 
 def test_assemble_fd_shared_field_wins_over_crd():
@@ -1166,7 +1410,7 @@ def test_fcg_image_pull_policy_replaces_migrated():
 
 
 def test_no_fcg_image_pull_policy_leaves_untouched():
-    fd_doc = _make_fd_doc("")
+    fd_doc = _make_fd_doc("  deployNodeSensor: false")
     crs = {"FalconNodeSensor": _make_cr_spec("node:\n  imagePullPolicy: IfNotPresent\ninstallNamespace: ns")}
     warnings = []
     result = assemble(fd_doc, crs, "falcon", warnings)
@@ -1244,11 +1488,6 @@ def test_deploy_image_analyzer_set_false_after_migration():
 
 def test_image_analyzer_enabled_true_when_deploy_flag_was_true():
     spec, _ = _run_with_iar("  deployImageAnalyzer: true\n  falconImageAnalyzer:\n    installNamespace: ns")
-    assert spec["falconClusterGuard"]["imageAnalyzer"]["enabled"] is True
-
-
-def test_image_analyzer_enabled_true_when_inferred_from_sub_spec():
-    spec, _ = _run_with_iar("  falconImageAnalyzer:\n    installNamespace: ns")
     assert spec["falconClusterGuard"]["imageAnalyzer"]["enabled"] is True
 
 
@@ -1430,6 +1669,8 @@ def test_fd_registry_not_applied_for_node_sensor_only():
   registry:
     type: ecr
   deployNodeSensor: true
+  deployAdmissionController: false
+  deployImageAnalyzer: false
   falconNodeSensor:
     installNamespace: falcon-system
 """)
@@ -1802,6 +2043,7 @@ def test_e2e_scenario3_fd_plus_crds_precedence():
         "      backend: bpf\n"
         "  falcon_api:\n"
         "    client_id: fd-api-key\n"
+        "  deployAdmissionController: false\n"
     )
     crs = {
         "FalconNodeSensor": _make_cr_spec("installNamespace: from-standalone\nnode:\n  backend: kernel"),

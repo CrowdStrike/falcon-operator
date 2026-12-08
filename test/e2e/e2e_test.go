@@ -215,11 +215,11 @@ var _ = Describe("falcon", Ordered, func() {
 		// Clean up test-created namespaces
 		By("cleaning up test namespaces")
 		testNamespaces := []string{
-			nodeConfig.namespace,  // falcon-system
-			kacConfig.namespace,   // falcon-kac
-			iarConfig.namespace,   // falcon-iar
-			fcgConfig.namespace,   // falcon-sensor
-			falconSecretNamespace, // falcon-secrets
+			nodeConfig.namespace,       // falcon-system, also FalconClusterGuard
+			kacConfig.namespace,        // falcon-kac
+			iarConfig.namespace,        // falcon-iar
+			fcgSidecarConfig.namespace, // falcon-container
+			falconSecretNamespace,      // falcon-secrets
 		}
 
 		for _, ns := range testNamespaces {
@@ -671,6 +671,91 @@ var _ = Describe("falcon", Ordered, func() {
 			}
 		})
 		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-container-sensor.yaml"
+		It("should deploy successfully", func() {
+			err := applyManifestFile(manifest)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			kacConfig.validateRunningStatus(shouldBeRunning)
+			kacConfig.validateCrStatus()
+			kacConfig.validateOperatorEnvVars()
+			sidecarConfig.validateRunningStatus(shouldBeRunning)
+			sidecarConfig.validateCrStatus()
+			sidecarConfig.validateOperatorEnvVars()
+			iarConfig.validateRunningStatus(shouldBeRunning)
+			iarConfig.validateCrStatus()
+			iarConfig.validateOperatorEnvVars()
+		})
+		It("should cleanup successfully", func() {
+			falconDeploymentConfig.manageCrdInstance(crDelete, manifest)
+			kacConfig.validateRunningStatus(shouldBeTerminated)
+			sidecarConfig.validateRunningStatus(shouldBeTerminated)
+			iarConfig.validateRunningStatus(shouldBeTerminated)
+			sidecarConfig.waitForNamespaceDeletion()
+			kacConfig.waitForNamespaceDeletion()
+			iarConfig.waitForNamespaceDeletion()
+		})
+	})
+
+	Context("Falcon Deployment Controller with Node Sensor", Label("FalconDeployment"), func() {
+		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-node-sensor.yaml"
+		It("should deploy successfully", func() {
+			err := applyManifestFile(manifest)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			kacConfig.validateRunningStatus(shouldBeRunning)
+			kacConfig.validateCrStatus()
+			kacConfig.validateOperatorEnvVars()
+			nodeConfig.validateRunningStatus(shouldBeRunning)
+			nodeConfig.validateCrStatus()
+			nodeConfig.validateOperatorEnvVars()
+			iarConfig.validateRunningStatus(shouldBeRunning)
+			iarConfig.validateCrStatus()
+			iarConfig.validateDefaultValues()
+			iarConfig.validateOperatorEnvVars()
+		})
+		It("should cleanup successfully", func() {
+			falconDeploymentConfig.manageCrdInstance(crDelete, manifest)
+			kacConfig.validateRunningStatus(shouldBeTerminated)
+			nodeConfig.validateRunningStatus(shouldBeTerminated)
+			iarConfig.validateRunningStatus(shouldBeTerminated)
+			nodeConfig.waitForNamespaceDeletion()
+			kacConfig.waitForNamespaceDeletion()
+			iarConfig.waitForNamespaceDeletion()
+		})
+	})
+
+	Context("Falcon Deployment Controller with Node Sensor and Falcon Secret", Label("FalconDeployment"), func() {
+		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-node-sensor-with-falcon-secret.yaml"
+		It("should deploy successfully", func() {
+			applyFalconDeploymentWithFalconSecret(manifest)
+			kacConfig.validateRunningStatus(shouldBeRunning)
+			kacConfig.validateCrStatus()
+			kacConfig.validateOperatorEnvVars()
+			nodeConfig.validateRunningStatus(shouldBeRunning)
+			nodeConfig.validateCrStatus()
+			nodeConfig.validateOperatorEnvVars()
+			iarConfig.validateRunningStatus(shouldBeRunning)
+			iarConfig.validateCrStatus()
+			iarConfig.validateOperatorEnvVars()
+		})
+		It("should cleanup successfully", func() {
+			falconDeploymentConfig.manageCrdInstance(crDelete, manifest)
+			kacConfig.validateRunningStatus(shouldBeTerminated)
+			nodeConfig.validateRunningStatus(shouldBeTerminated)
+			iarConfig.validateRunningStatus(shouldBeTerminated)
+			secretConfig.deleteNamespace()
+			nodeConfig.waitForNamespaceDeletion()
+			kacConfig.waitForNamespaceDeletion()
+			iarConfig.waitForNamespaceDeletion()
+			secretConfig.waitForNamespaceDeletion()
+		})
+	})
+
+	Context("Falcon Deployment Controller with Cluster Guard and Container Sensor", Label("FalconDeployment", "FalconClusterGuard"), func() {
+		BeforeEach(func() {
+			if isOpenShift() {
+				Skip("FalconDeployment with Container sensor is not supported on OpenShift - skipping")
+			}
+		})
+		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-cluster-guard-container-sensor.yaml"
 		// nodeSensor is disabled in the container-sensor manifest; skip DaemonSetReady check.
 		fcgContainerConfig := crConfig{
 			kind:               fcgConfig.kind,
@@ -685,26 +770,23 @@ var _ = Describe("falcon", Ordered, func() {
 			fcgContainerConfig.validateRunningStatus(shouldBeRunning)
 			fcgContainerConfig.validateCrStatus()
 			fcgContainerConfig.validateOperatorEnvVars()
-			sidecarConfig.validateRunningStatus(shouldBeRunning)
-			sidecarConfig.validateCrStatus()
-			sidecarConfig.validateOperatorEnvVars()
-			iarConfig.validateRunningStatus(shouldBeRunning)
-			iarConfig.validateCrStatus()
-			iarConfig.validateOperatorEnvVars()
+			fcgIarConfig.validateRunningStatus(shouldBeRunning)
+			fcgSidecarConfig.validateRunningStatus(shouldBeRunning)
+			fcgSidecarConfig.validateCrStatus()
+			fcgSidecarConfig.validateOperatorEnvVars()
 		})
 		It("should cleanup successfully", func() {
 			falconDeploymentConfig.manageCrdInstance(crDelete, manifest)
 			fcgContainerConfig.validateRunningStatus(shouldBeTerminated)
-			sidecarConfig.validateRunningStatus(shouldBeTerminated)
-			iarConfig.validateRunningStatus(shouldBeTerminated)
-			sidecarConfig.waitForNamespaceDeletion()
+			fcgIarConfig.validateRunningStatus(shouldBeTerminated)
+			fcgSidecarConfig.validateRunningStatus(shouldBeTerminated)
+			fcgSidecarConfig.waitForNamespaceDeletion()
 			fcgContainerConfig.waitForNamespaceDeletion()
-			iarConfig.waitForNamespaceDeletion()
 		})
 	})
 
-	Context("Falcon Deployment Controller with Node Sensor", Label("FalconDeployment"), func() {
-		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-node-sensor.yaml"
+	Context("Falcon Deployment Controller with Cluster Guard", Label("FalconDeployment", "FalconClusterGuard"), func() {
+		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-cluster-guard-node-sensor.yaml"
 		It("should deploy successfully", func() {
 			err := applyManifestFile(manifest)
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())
@@ -712,68 +794,34 @@ var _ = Describe("falcon", Ordered, func() {
 			fcgConfig.validateCrStatus()
 			fcgConfig.validateOperatorEnvVars()
 			fcgNodeConfig.validateRunningStatus(shouldBeRunning)
-			fcgNodeConfig.validateCrStatus()
-			fcgNodeConfig.validateOperatorEnvVars()
-			iarConfig.validateRunningStatus(shouldBeRunning)
-			iarConfig.validateCrStatus()
-			iarConfig.validateDefaultValues()
-			iarConfig.validateOperatorEnvVars()
+			fcgIarConfig.validateRunningStatus(shouldBeRunning)
 		})
 		It("should cleanup successfully", func() {
 			falconDeploymentConfig.manageCrdInstance(crDelete, manifest)
 			fcgConfig.validateRunningStatus(shouldBeTerminated)
 			fcgNodeConfig.validateRunningStatus(shouldBeTerminated)
-			iarConfig.validateRunningStatus(shouldBeTerminated)
-			fcgNodeConfig.waitForNamespaceDeletion()
+			fcgIarConfig.validateRunningStatus(shouldBeTerminated)
 			fcgConfig.waitForNamespaceDeletion()
-			iarConfig.waitForNamespaceDeletion()
 		})
 	})
 
-	Context("Falcon Deployment Controller with Node Sensor and Falcon Secret", Label("FalconDeployment"), func() {
-		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-node-sensor-with-falcon-secret.yaml"
+	Context("Falcon Deployment Controller with Cluster Guard and Falcon Secret", Label("FalconDeployment", "FalconClusterGuard"), func() {
+		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-cluster-guard-node-sensor-with-falcon-secret.yaml"
 		It("should deploy successfully", func() {
-			By("creating a k8s secret with Falcon API credentials")
-			falconClientID, falconClientSecret := getCredentials()
-			if falconClientID != "" && falconClientSecret != "" {
-				createNamespaceCmd := exec.Command("kubectl", "create", "ns", falconSecretNamespace)
-				_, err := utils.Run(createNamespaceCmd)
-				ExpectWithOffset(1, err).NotTo(HaveOccurred())
-				createSecretCmd := exec.Command("sh", "-c",
-					fmt.Sprintf("kubectl create secret generic %s -n %s --from-literal=falcon-client-id=\"$FALCON_CLIENT_ID\" --from-literal=falcon-client-secret=\"$FALCON_CLIENT_SECRET\"",
-						falconSecretName, falconSecretNamespace))
-				_, err = utils.Run(createSecretCmd)
-				ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			}
-			err := applyManifestFile(manifest)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			patchCmd := exec.Command("kubectl", "patch", "falcondeployment",
-				falconDeploymentConfig.metadataName,
-				"--type=merge",
-				"--patch", fmt.Sprintf(`{"spec":{"falconSecret":{"namespace":%q,"secretName":%q}}}`,
-					falconSecretNamespace, falconSecretName),
-			)
-			_, err = utils.Run(patchCmd)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			applyFalconDeploymentWithFalconSecret(manifest)
 			fcgConfig.validateRunningStatus(shouldBeRunning)
 			fcgConfig.validateCrStatus()
 			fcgConfig.validateOperatorEnvVars()
 			fcgNodeConfig.validateRunningStatus(shouldBeRunning)
-			fcgNodeConfig.validateCrStatus()
-			fcgNodeConfig.validateOperatorEnvVars()
-			iarConfig.validateRunningStatus(shouldBeRunning)
-			iarConfig.validateCrStatus()
-			iarConfig.validateOperatorEnvVars()
+			fcgIarConfig.validateRunningStatus(shouldBeRunning)
 		})
 		It("should cleanup successfully", func() {
 			falconDeploymentConfig.manageCrdInstance(crDelete, manifest)
 			fcgConfig.validateRunningStatus(shouldBeTerminated)
 			fcgNodeConfig.validateRunningStatus(shouldBeTerminated)
-			iarConfig.validateRunningStatus(shouldBeTerminated)
+			fcgIarConfig.validateRunningStatus(shouldBeTerminated)
 			secretConfig.deleteNamespace()
-			fcgNodeConfig.waitForNamespaceDeletion()
 			fcgConfig.waitForNamespaceDeletion()
-			iarConfig.waitForNamespaceDeletion()
 			secretConfig.waitForNamespaceDeletion()
 		})
 	})

@@ -278,6 +278,33 @@ func applyManifestFile(manifest string) error {
 	return err
 }
 
+// applyFalconDeploymentWithFalconSecret creates the Falcon API credentials secret, applies the FalconDeployment
+// manifest, and points its falconSecret at the secret.
+func applyFalconDeploymentWithFalconSecret(manifest string) {
+	By("creating a k8s secret with Falcon API credentials")
+	falconClientID, falconClientSecret := getCredentials()
+	if falconClientID != "" && falconClientSecret != "" {
+		createNamespaceCmd := exec.Command("kubectl", "create", "ns", falconSecretNamespace)
+		_, err := utils.Run(createNamespaceCmd)
+		ExpectWithOffset(2, err).NotTo(HaveOccurred())
+		createSecretCmd := exec.Command("sh", "-c",
+			fmt.Sprintf("kubectl create secret generic %s -n %s --from-literal=falcon-client-id=\"$FALCON_CLIENT_ID\" --from-literal=falcon-client-secret=\"$FALCON_CLIENT_SECRET\"",
+				falconSecretName, falconSecretNamespace))
+		_, err = utils.Run(createSecretCmd)
+		ExpectWithOffset(2, err).NotTo(HaveOccurred())
+	}
+	err := applyManifestFile(manifest)
+	ExpectWithOffset(2, err).NotTo(HaveOccurred())
+	patchCmd := exec.Command("kubectl", "patch", "falcondeployment",
+		falconDeploymentConfig.metadataName,
+		"--type=merge",
+		"--patch", fmt.Sprintf(`{"spec":{"falconSecret":{"namespace":%q,"secretName":%q}}}`,
+			falconSecretNamespace, falconSecretName),
+	)
+	_, err = utils.Run(patchCmd)
+	ExpectWithOffset(2, err).NotTo(HaveOccurred())
+}
+
 // validateDefaultValues checks that CRD schema defaults are applied correctly
 // when fields are not explicitly set in the manifest. These defaults are enforced
 // by the Kubernetes API server from the kubebuilder:default annotations in the types.
@@ -437,7 +464,7 @@ func (cr crConfig) validateDefaultValues() {
 		validateField(".spec.falconContainerSensor.falcon.apd", "false", "spec.falconContainerSensor.falcon.apd")
 
 	case "FalconClusterGuard":
-		validateField(".spec.installNamespace", "falcon-sensor", "spec.installNamespace")
+		validateField(".spec.installNamespace", "falcon-system", "spec.installNamespace")
 		validateField(".spec.registry.type", "crowdstrike", "spec.registry.type")
 		validateField(".spec.imagePullPolicy", "IfNotPresent", "spec.imagePullPolicy")
 		// controller defaults

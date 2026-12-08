@@ -5761,7 +5761,7 @@ spec:
             description: FalconDeploymentSpec defines the desired state of FalconDeployment
             properties:
               deployAdmissionController:
-                default: false
+                default: true
                 description: Determines if Falcon Admission Controller is deployed
                 type: boolean
               deployClusterGuard:
@@ -5777,7 +5777,7 @@ spec:
                 description: Determines if Falcon Image Analyzer is deployed
                 type: boolean
               deployNodeSensor:
-                default: false
+                default: true
                 description: Determines if Falcon Node Sensor is deployed
                 type: boolean
               falcon_api:
@@ -12450,6 +12450,14 @@ spec:
                 - type
                 type: object
             type: object
+            x-kubernetes-validations:
+            - message: deployClusterGuard requires deployNodeSensor, deployAdmissionController,
+                and deployImageAnalyzer to be false; use falconClusterGuard.imageAnalyzer.enabled
+                for the image analyzer
+              rule: '!(has(self.deployClusterGuard) && self.deployClusterGuard) ||
+                ((has(self.deployNodeSensor) && !self.deployNodeSensor) && (has(self.deployAdmissionController)
+                && !self.deployAdmissionController) && (has(self.deployImageAnalyzer)
+                && !self.deployImageAnalyzer))'
           status:
             description: FalconDeploymentStatus defines the observed state of FalconDeployment
             properties:

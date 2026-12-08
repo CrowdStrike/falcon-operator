@@ -21,3 +21,6 @@ spec:
     trace: none
     tags:
       - clusterguard
+  # RELEASE-CHECK: remove internal before release. The stage build is only here until the release image exists.
+  internal:
+    buildStage: stage

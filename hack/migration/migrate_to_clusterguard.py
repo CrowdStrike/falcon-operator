@@ -12,19 +12,28 @@ Three scenarios:
   3. FalconDeployment + standalone CRDs → FD takes precedence, CRDs fill gaps, then FCG migration
 
 FalconDeployment always takes precedence:
-  - A standalone CRD is only merged when the FD's corresponding deploy* flag is NOT true
-  - FD's shared fields (falcon_api, falconSecret) win over standalone CRD values
+  - A standalone CRD is only merged when the FD does not already deploy that component
+  - FD's shared fields (falcon_api, falconSecret) win over standalone CRD values key by key
+
+Deploy flags:
+  A deploy* flag left out of a FalconDeployment takes its CRD default: deployContainerSensor is
+  false, the others are true. A FalconDeployment assembled only from standalone CRs deploys just
+  those CRs.
 
 Shared credentials:
-  falcon_api and falconSecret from any component sub-spec move to the FalconDeployment top level
-  (first-wins: node sensor, then admission, then image analyzer; an FD top-level value always wins).
+  falcon_api and falconSecret from a deployed component's sub-spec merge key by key over the
+  FalconDeployment top level, as the FalconDeployment controller does; between two deployed
+  components the first one wins (node sensor, then admission, then image analyzer). Credentials
+  from a component that was not deployed are skipped with a warning. CRD defaults that exported
+  manifests always contain (falconSecret.enabled: false, falcon_api.cloud_region: autodiscover)
+  never replace a configured value.
   They are never written under falconClusterGuard: the FalconDeployment controller passes its own
   top-level values to FalconClusterGuard, and a copy there would override them.
 
 Field mapping notes:
   falconNodeSensor:
     installNamespace            -> falconClusterGuard.installNamespace
-    falcon                      -> falconClusterGuard.falcon      (skipped if already set by admission)
+    falcon                      -> falconClusterGuard.falcon      (merged key by key; apd: false and trace: none are skipped)
     falcon.cloud                -> (no equivalent, skipped with warning — use spec.falcon_api.cloud_region)
     node.tolerations            -> falconClusterGuard.nodeSensor.tolerations
     node.nodeAffinity           -> falconClusterGuard.nodeSensor.nodeAffinity
@@ -45,8 +54,8 @@ Field mapping notes:
     internal                    -> (no equivalent, skipped with warning — falconClusterGuard.internal only has buildStage)
 
   deployNodeSensor:
-    false (or absent)           -> falconClusterGuard.nodeSensor.enabled = false
-    true                        -> falconClusterGuard.nodeSensor.enabled is left unset (defaults to true)
+    true (or absent)            -> falconClusterGuard.nodeSensor.enabled is left unset (defaults to true)
+    false                       -> falconClusterGuard.nodeSensor.enabled = false
 
   falconNodeSensor (output):
     always replaced by node.disableCleanup = true, so deleting the FalconNodeSensor
@@ -54,7 +63,7 @@ Field mapping notes:
 
   falconAdmission:
     installNamespace            -> falconClusterGuard.installNamespace (skipped if already set)
-    falcon                      -> falconClusterGuard.falcon           (skipped if already set)
+    falcon                      -> falconClusterGuard.falcon           (merged key by key; keys the node sensor set win)
     image                       -> (no equivalent, skipped with warning — FCG uses one shared Cluster Guard image)
     version                     -> (no equivalent, skipped with warning)
     registry                    -> falconClusterGuard.registry         (skipped if already set, type differs — verify manually)
@@ -86,7 +95,7 @@ Field mapping notes:
     admissionConfig.falconImageAnalyzerNamespace -> (no equivalent, skipped)
 
   deployAdmissionController:
-    true (or inferred from sub-spec)  -> falconClusterGuard.controller.admissionControlEnabled = true unless set
+    true (or absent)                  -> falconClusterGuard.controller.admissionControlEnabled = true unless set
                                          (FalconAdmission defaults admission control on, FalconClusterGuard off)
 
   falconImageAnalyzer:
@@ -114,8 +123,12 @@ Field mapping notes:
     imageAnalyzerConfig.kac              -> (no equivalent, skipped with warning)
 
   deployImageAnalyzer:
-    true (or inferred from sub-spec)  -> falconClusterGuard.imageAnalyzer.enabled = true; spec.deployImageAnalyzer = false
-    false (or absent)                 -> falconClusterGuard.imageAnalyzer.enabled is left unset (defaults to false)
+    true (or absent)                  -> falconClusterGuard.imageAnalyzer.enabled = true; spec.deployImageAnalyzer = false
+    false                             -> falconClusterGuard.imageAnalyzer.enabled is left unset (defaults to false)
+
+  deployContainerSensor:
+    kept as is (false when absent); the container sensor stays on the FalconDeployment. A warning names
+    any top-level falcon_api or falconSecret key the migration changed, since the container sensor reads them too.
 
   FalconDeployment spec.registry:
     -> falconClusterGuard.registry when the admission controller or image analyzer was deployed and neither
@@ -156,11 +169,29 @@ _KINDS = {
     "FalconImageAnalyzer": ("falconImageAnalyzer",    "deployImageAnalyzer"),
 }
 
-# Fields promoted to FalconDeployment top level (first-wins among CRDs, FD always wins).
+# FalconDeployment CRD defaults for deploy flags left out of a manifest.
+_DEPLOY_DEFAULTS = {
+    "deployNodeSensor":          True,
+    "deployAdmissionController": True,
+    "deployContainerSensor":     False,
+    "deployImageAnalyzer":       True,
+}
+
+# Fields promoted to FalconDeployment top level.
 # A tuple so that promoted fields land in the output in a stable order.
 _SHARED_FIELDS = ("falcon_api", "falconSecret")
 
+# CRD defaults that exported manifests always contain. They never replace a configured value.
+_SHARED_DEFAULTS = {"falcon_api": {"cloud_region": "autodiscover"}, "falconSecret": {}}
+_FALCON_DEFAULTS = {"apd": False, "trace": "none"}
+
 _PULL_POLICIES = ("Always", "IfNotPresent", "Never")
+
+
+def _deployed(spec: CommentedMap, flag: str) -> bool:
+    """Return the deploy flag, falling back to the FalconDeployment CRD default when it is absent."""
+    val = spec.get(flag)
+    return _DEPLOY_DEFAULTS[flag] if val is None else bool(val)
 
 
 def _parse_bool(value: str) -> bool:
@@ -266,36 +297,115 @@ def _skip_image(src: CommentedMap, path: str, warnings: list) -> None:
         )
 
 
-def _promote_credentials(src: CommentedMap, spec: CommentedMap, path: str, warnings: list) -> None:
-    """Move falcon_api and falconSecret from a component sub-spec to the FalconDeployment top level.
+def _is_unset(val) -> bool:
+    """Whether a value is empty. The FalconDeployment controller's merge never copies one over a set value."""
+    return val is None or val is False or val == "" or (isinstance(val, (dict, list)) and not val)
 
-    The FalconDeployment controller passes its own falcon_api and falconSecret to FalconClusterGuard.
+
+def _merge_keys(src: dict, dst: CommentedMap, src_path: str, dst_path: str, warnings: list,
+                override: bool = False, defaults: dict | None = None, sources: dict | None = None) -> None:
+    """Merge src into dst key by key, as the FalconDeployment controller's merge does.
+
+    Unset values and the CRD defaults in defaults never replace a set value. When both are set and differ,
+    src wins if override is true; otherwise dst is kept and a warning names the key, never its value.
+    sources, when given, records which path set each key so that the warning can name it.
+    """
+    defaults = defaults or {}
+
+    def _blank(key, val) -> bool:
+        return _is_unset(val) or (key in defaults and defaults[key] == val)
+
+    for key, val in src.items():
+        if _blank(key, val) or dst.get(key) == val:
+            continue
+        if override or _blank(key, dst.get(key)):
+            dst[key] = copy.deepcopy(val)
+            if sources is not None:
+                sources[key] = f"{src_path}.{key}"
+            continue
+        owner = sources.get(key, f"{dst_path}.{key}") if sources is not None else f"{dst_path}.{key}"
+        warnings.append(f"{src_path}.{key} was not copied because {owner} is already set")
+
+
+def _merge_into(parent: CommentedMap, field: str, src: dict, src_path: str, dst_path: str, warnings: list,
+                defaults: dict | None = None, sources: dict | None = None) -> None:
+    """Merge src key by key into parent[field], keeping values parent[field] already sets."""
+    dst = parent.get(field)
+    if not isinstance(dst, CommentedMap):
+        dst = CommentedMap()
+    _merge_keys(src, dst, src_path, dst_path, warnings, defaults=defaults, sources=sources)
+    if dst:
+        parent[field] = dst
+
+
+def _promote_credentials(spec: CommentedMap, deployed: dict[str, bool], warnings: list) -> None:
+    """Move falcon_api and falconSecret from the component sub-specs to the FalconDeployment top level.
+
+    The FalconDeployment controller passes its top-level falcon_api and falconSecret to FalconClusterGuard.
     A copy under falconClusterGuard would override them, including the cloud region the controller
     resolves, so the credentials are kept only at the top level.
+
+    The controller merges a deployed component's values over the top level key by key, so those win
+    here too; when two deployed components set different values, the first one wins. A component
+    that was not deployed never used its credentials, so they are skipped.
     """
-    for field in _SHARED_FIELDS:
-        val = src.get(field)
-        if val is None:
+    components = []
+    for kind, (sub_key, flag) in _KINDS.items():
+        sub = spec.get(sub_key)
+        if kind == "FalconContainer" or not isinstance(sub, CommentedMap):
             continue
-        if field not in spec:
-            spec[field] = copy.deepcopy(val)
-        elif spec[field] != val:
-            warnings.append(
-                f"{path}.{field} was not copied because FalconDeployment spec.{field} is already set"
-            )
+        if deployed[flag]:
+            components.append((sub_key, sub))
+            continue
+        for field in _SHARED_FIELDS:
+            if isinstance(sub.get(field), dict) and any(
+                not _is_unset(v) and _SHARED_DEFAULTS[field].get(k) != v for k, v in sub[field].items()
+            ):
+                warnings.append(f"{sub_key}.{field} was not copied because {kind} was not deployed ({flag} is false)")
+
+    for field in _SHARED_FIELDS:
+        defaults = _SHARED_DEFAULTS[field]
+        top = spec.get(field)
+        if not isinstance(top, CommentedMap):
+            top = CommentedMap()
+        before = copy.deepcopy(top)
+
+        from_deployed = CommentedMap()
+        sources: dict[str, str] = {}
+        for sub_key, sub in components:
+            if isinstance(sub.get(field), dict):
+                _merge_keys(sub[field], from_deployed, f"{sub_key}.{field}", "", warnings,
+                            defaults=defaults, sources=sources)
+        _merge_keys(from_deployed, top, "", "", warnings, override=True, defaults=defaults)
+
+        if top:
+            spec[field] = top
+
+        # The container sensor stays on the FalconDeployment and still merges its own values over the top level.
+        if deployed["deployContainerSensor"]:
+            own = (spec.get("falconContainerSensor") or {}).get(field) or {}
+            changed = [k for k in top if top.get(k) != before.get(k) and _is_unset(own.get(k))]
+            if changed:
+                warnings.append(
+                    f"FalconDeployment spec.{field} changed ({', '.join(changed)}) to match the migrated components; "
+                    f"the container sensor also reads it, so set falconContainerSensor.{field} if it needs the previous values"
+                )
 
 
 def migrate_node_sensor(node_sensor: CommentedMap, fcg: CommentedMap, warnings: list) -> None:
     # Top-level fields promote to FCG spec
     _copy(node_sensor, "installNamespace", fcg, overwrite=False)
-    if _copy(node_sensor, "falcon", fcg, overwrite=False):
+    falcon = node_sensor.get("falcon")
+    if isinstance(falcon, dict):
         # FalconNodeSensor's falcon also accepts cloud; FalconClusterGuard's falcon does not.
-        if "cloud" in fcg["falcon"]:
-            del fcg["falcon"]["cloud"]
+        if "cloud" in falcon:
+            falcon = {k: v for k, v in falcon.items() if k != "cloud"}
             warnings.append(
                 "falconNodeSensor.falcon.cloud has no equivalent in FalconClusterGuard.falcon and was skipped "
                 "(set FalconDeployment spec.falcon_api.cloud_region to select the Falcon cloud)"
             )
+        _merge_into(fcg, "falcon", falcon, "falconNodeSensor.falcon", "falconClusterGuard.falcon", warnings,
+                    defaults=_FALCON_DEFAULTS)
 
     if node_sensor.get("internal"):
         warnings.append("falconNodeSensor.internal has no equivalent in FalconClusterGuard and was skipped")
@@ -332,8 +442,10 @@ def migrate_node_sensor(node_sensor: CommentedMap, fcg: CommentedMap, warnings: 
 
 def migrate_admission(admission: CommentedMap, fcg: CommentedMap, warnings: list) -> None:
     # Top-level fields that promote to FCG spec (don't overwrite if node sensor already set them)
-    for field in ("installNamespace", "falcon"):
-        _copy(admission, field, fcg, overwrite=False)
+    _copy(admission, "installNamespace", fcg, overwrite=False)
+    if isinstance(admission.get("falcon"), dict):
+        _merge_into(fcg, "falcon", admission["falcon"], "falconAdmission.falcon", "falconClusterGuard.falcon",
+                    warnings, defaults=_FALCON_DEFAULTS)
 
     _skip_image(admission, "falconAdmission", warnings)
 
@@ -408,7 +520,7 @@ def migrate_admission(admission: CommentedMap, fcg: CommentedMap, warnings: list
 
 
 def migrate_image_analyzer(image_analyzer: CommentedMap, fcg: CommentedMap, warnings: list) -> None:
-    # Top-level fields that promote to FCG spec (first-wins, don't overwrite earlier CRDs)
+    # Top-level fields that promote to FCG spec (don't overwrite earlier CRDs)
     _copy(image_analyzer, "installNamespace", fcg, overwrite=False)
 
     _skip_image(image_analyzer, "falconImageAnalyzer", warnings)
@@ -503,25 +615,23 @@ def load_files(file_paths: list[str], warnings: list[str]) -> tuple[CommentedMap
 
 
 def _promote_shared(src: CommentedMap, fd_spec: CommentedMap, kind: str,
-                    source_map: dict[str, str], warnings: list[str]) -> None:
-    """Copy shared fields from a CRD spec to FD spec top level (first-wins among CRDs)."""
+                    sources: dict[str, dict[str, str]], warnings: list[str]) -> None:
+    """Merge shared fields from a CRD spec into the FD spec top level key by key.
+
+    Keys the FalconDeployment or an earlier CRD already sets are kept.
+    """
     for field in _SHARED_FIELDS:
         val = src.get(field)
-        if val is None:
-            continue
-        if field in fd_spec:
-            orig = source_map.get(field, "FalconDeployment")
-            warnings.append(f"{kind}.{field} was not copied because it was already set from {orig}")
-        else:
-            fd_spec[field] = copy.deepcopy(val)
-            source_map[field] = kind
+        if isinstance(val, dict):
+            _merge_into(fd_spec, field, val, f"{kind}.{field}", f"FalconDeployment spec.{field}", warnings,
+                        defaults=_SHARED_DEFAULTS[field], sources=sources.setdefault(field, {}))
 
 
 def _assemble_component(kind: str, cr_spec: CommentedMap, fd_spec: CommentedMap,
-                        source_map: dict[str, str], warnings: list[str]) -> None:
+                        sources: dict[str, dict[str, str]], warnings: list[str]) -> None:
     """Merge a single standalone CRD into the FalconDeployment spec."""
     sub_key, deploy_flag = _KINDS[kind]
-    _promote_shared(cr_spec, fd_spec, kind, source_map, warnings)
+    _promote_shared(cr_spec, fd_spec, kind, sources, warnings)
     sub = fd_spec.setdefault(sub_key, CommentedMap())
     for key, val in cr_spec.items():
         if key not in _SHARED_FIELDS:
@@ -532,6 +642,7 @@ def _assemble_component(kind: str, cr_spec: CommentedMap, fd_spec: CommentedMap,
 def assemble(fd_doc: CommentedMap | None, crs: dict[str, CommentedMap],
              name: str, warnings: list[str]) -> CommentedMap:
     """Combine FD (if any) with standalone CRDs, applying precedence. Returns FD document."""
+    fd_given = fd_doc is not None
     if fd_doc is None:
         fd_doc = CommentedMap()
         fd_doc["apiVersion"] = "falcon.crowdstrike.com/v1alpha1"
@@ -544,35 +655,29 @@ def assemble(fd_doc: CommentedMap | None, crs: dict[str, CommentedMap],
         spec = CommentedMap()
         fd_doc["spec"] = spec
 
-    source_map: dict[str, str] = {}
-    # Mark FD's own shared fields so CRDs cannot overwrite them
-    for field in _SHARED_FIELDS:
-        if field in spec:
-            source_map[field] = "FalconDeployment"
+    sources: dict[str, dict[str, str]] = {}
 
-    # Merge standalone CRDs where deploy flag is NOT true
+    # Without a FalconDeployment, only the standalone CRs run.
+    if not fd_given:
+        for _, deploy_flag in _KINDS.values():
+            spec[deploy_flag] = False
+
+    # Merge standalone CRDs where the FalconDeployment does not already deploy the component
     for kind in _KINDS:
         if kind not in crs:
             continue
         _, deploy_flag = _KINDS[kind]
-        if spec.get(deploy_flag) is True:
+        if _deployed(spec, deploy_flag):
             warnings.append(
                 f"{kind} manifest was ignored because {deploy_flag} is already true "
                 f"in the FalconDeployment"
             )
             continue
-        _assemble_component(kind, crs[kind], spec, source_map, warnings)
+        _assemble_component(kind, crs[kind], spec, sources, warnings)
 
-    # Set deploy flags: false by default.
-    # Exception: FalconImageAnalyzer and FalconContainer infer true from sub-spec presence
-    # so that an existing config in the input FD is preserved as enabled.
-    _infer_from_spec = frozenset({"FalconImageAnalyzer", "FalconContainer"})
-    for kind, (sub_key, deploy_flag) in _KINDS.items():
-        if deploy_flag not in spec:
-            if kind in _infer_from_spec and bool(spec.get(sub_key)):
-                spec[deploy_flag] = True
-            else:
-                spec[deploy_flag] = False
+    # Write out the deploy flags the FalconDeployment left to the CRD defaults.
+    for _, deploy_flag in _KINDS.values():
+        spec[deploy_flag] = _deployed(spec, deploy_flag)
 
     # Run FCG migration
     migrate(fd_doc, warnings)
@@ -637,24 +742,20 @@ def migrate(doc: CommentedMap, warnings: list) -> None:
         spec = CommentedMap()
         doc["spec"] = spec
 
-    node_sensor_enabled = spec.get("deployNodeSensor") is not False
-    admission_enabled = spec.get("deployAdmissionController") is True or (
-        spec.get("deployAdmissionController") is None and bool(spec.get("falconAdmission"))
-    )
-    image_analyzer_enabled = spec.get("deployImageAnalyzer") is True or (
-        spec.get("deployImageAnalyzer") is None and bool(spec.get("falconImageAnalyzer"))
-    )
+    deployed = {flag: _deployed(spec, flag) for _, flag in _KINDS.values()}
+    node_sensor_enabled = deployed["deployNodeSensor"]
+    admission_enabled = deployed["deployAdmissionController"]
+    image_analyzer_enabled = deployed["deployImageAnalyzer"]
 
     spec["deployNodeSensor"] = False
     spec["deployAdmissionController"] = False
     spec["deployImageAnalyzer"] = False
+    spec["deployContainerSensor"] = deployed["deployContainerSensor"]
 
     fcg = spec.setdefault("falconClusterGuard", CommentedMap())
 
     # Credentials stay at the FalconDeployment top level; the controller passes them to FalconClusterGuard.
-    for sub_key in ("falconNodeSensor", "falconAdmission", "falconImageAnalyzer"):
-        if spec.get(sub_key):
-            _promote_credentials(spec[sub_key], spec, sub_key, warnings)
+    _promote_credentials(spec, deployed, warnings)
 
     node_sensor = spec.get("falconNodeSensor")
     if node_sensor:
@@ -692,11 +793,6 @@ def migrate(doc: CommentedMap, warnings: list) -> None:
     # FalconClusterGuard on its default registry. spec.registry itself stays for the container sensor.
     if spec.get("registry") and "registry" not in fcg and (admission_enabled or image_analyzer_enabled):
         _translate_registry(spec["registry"], fcg, warnings, "FalconDeployment spec.registry")
-
-    # FalconContainerSensor config: keep deployContainerSensor enabled if config exists
-    # and it was not explicitly disabled.
-    if spec.get("falconContainerSensor") and spec.get("deployContainerSensor") is not False:
-        spec["deployContainerSensor"] = True
 
     _group_deploy_flags(spec)
 
@@ -792,17 +888,13 @@ def _peek_ac_iar_defaults(file_paths: list[str]) -> tuple[bool, bool, str, bool]
                 if fd_name:
                     name_default = fd_name
                     name_from_fd = True
-                # deployImageAnalyzer flag takes precedence; if not set but config exists, infer true
-                if "deployImageAnalyzer" in spec:
-                    iar_default = bool(spec["deployImageAnalyzer"])
-                elif spec.get("falconImageAnalyzer"):
-                    iar_default = True
+                iar_default = _deployed(spec, "deployImageAnalyzer")
                 # Already-migrated FCG config
                 fcg_ac = ((spec.get("falconClusterGuard") or {})
                           .get("controller") or {}).get("admissionControlEnabled")
                 if fcg_ac is not None:
                     ac_default = bool(fcg_ac)
-                elif spec.get("deployAdmissionController") is True:
+                elif _deployed(spec, "deployAdmissionController"):
                     # Pre-migration: read from falconAdmission sub-spec
                     fa_ac = ((spec.get("falconAdmission") or {})
                              .get("admissionConfig") or {}).get("admissionControlEnabled")
@@ -841,14 +933,10 @@ def _peek_components(file_paths: list[str]) -> dict[str, bool]:
             spec = doc.get("spec") or CommentedMap()
 
             if kind == "FalconDeployment":
-                def _enabled(flag: str, sub_key: str) -> bool:
-                    if flag in spec:
-                        return bool(spec[flag])
-                    return bool(spec.get(sub_key))
-                states["FalconNodeSensor"]     = _enabled("deployNodeSensor",          "falconNodeSensor")
-                states["FalconAdmission"]      = _enabled("deployAdmissionController", "falconAdmission")
-                states["FalconContainerSensor"]= _enabled("deployContainerSensor",     "falconContainerSensor")
-                states["FalconImageAnalyzer"]  = _enabled("deployImageAnalyzer",       "falconImageAnalyzer")
+                states["FalconNodeSensor"]     = _deployed(spec, "deployNodeSensor")
+                states["FalconAdmission"]      = _deployed(spec, "deployAdmissionController")
+                states["FalconContainerSensor"]= _deployed(spec, "deployContainerSensor")
+                states["FalconImageAnalyzer"]  = _deployed(spec, "deployImageAnalyzer")
             elif kind == "FalconNodeSensor":
                 states["FalconNodeSensor"] = True
             elif kind == "FalconAdmission":

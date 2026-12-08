@@ -9,6 +9,7 @@ import (
 
 // FalconDeploymentSpec defines the desired state of FalconDeployment
 // +k8s:openapi-gen=true
+// +kubebuilder:validation:XValidation:rule="!(has(self.deployClusterGuard) && self.deployClusterGuard) || ((has(self.deployNodeSensor) && !self.deployNodeSensor) && (has(self.deployAdmissionController) && !self.deployAdmissionController) && (has(self.deployImageAnalyzer) && !self.deployImageAnalyzer))",message="deployClusterGuard requires deployNodeSensor, deployAdmissionController, and deployImageAnalyzer to be false; use falconClusterGuard.imageAnalyzer.enabled for the image analyzer"
 type FalconDeploymentSpec struct {
 	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
 	// Important: Run "make" to regenerate code after modifying this file
@@ -37,12 +38,12 @@ type FalconDeploymentSpec struct {
 	FalconSecret FalconSecret `json:"falconSecret,omitempty"`
 
 	// Determines if Falcon Admission Controller is deployed
-	// +kubebuilder:default:=false
+	// +kubebuilder:default:=true
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Deploy Falcon Admission Controller",order=4
 	DeployAdmissionController *bool `json:"deployAdmissionController,omitempty"`
 
 	// Determines if Falcon Node Sensor is deployed
-	// +kubebuilder:default:=false
+	// +kubebuilder:default:=true
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Deploy Falcon Node Sensor",order=5
 	DeployNodeSensor *bool `json:"deployNodeSensor,omitempty"`
 

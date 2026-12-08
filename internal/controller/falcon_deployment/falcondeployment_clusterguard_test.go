@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -290,5 +291,55 @@ var _ = Describe("FalconDeployment FalconClusterGuard ownership", func() {
 		reconcileFD(fd)
 		err = k8sClient.Get(ctx, client.ObjectKeyFromObject(fcg), &falconv1alpha1.FalconClusterGuard{})
 		Expect(errors.IsNotFound(err)).To(BeTrue())
+	})
+})
+
+var _ = Describe("FalconDeployment deployClusterGuard validation", func() {
+	ctx := context.Background()
+
+	// Unstructured so flags left out of the spec reach the API server unset and take their CRD defaults.
+	newFalconDeployment := func(name string, spec map[string]interface{}) *unstructured.Unstructured {
+		resource := &unstructured.Unstructured{Object: map[string]interface{}{"spec": spec}}
+		resource.SetGroupVersionKind(falconv1alpha1.GroupVersion.WithKind("FalconDeployment"))
+		resource.SetName(name)
+		return resource
+	}
+
+	legacyOff := func(spec map[string]interface{}) map[string]interface{} {
+		flags := map[string]interface{}{
+			"deployClusterGuard":        true,
+			"deployNodeSensor":          false,
+			"deployAdmissionController": false,
+			"deployImageAnalyzer":       false,
+		}
+		for k, v := range spec {
+			flags[k] = v
+		}
+		return flags
+	}
+
+	DescribeTable("should reject deployClusterGuard with a legacy component",
+		func(name string, spec map[string]interface{}) {
+			err := k8sClient.Create(ctx, newFalconDeployment(name, spec))
+			Expect(err).To(HaveOccurred())
+			Expect(errors.IsInvalid(err)).To(BeTrue(), err.Error())
+			Expect(err.Error()).To(ContainSubstring("deployClusterGuard"))
+		},
+		Entry("deployNodeSensor", "cg-with-node-sensor", legacyOff(map[string]interface{}{"deployNodeSensor": true})),
+		Entry("deployAdmissionController", "cg-with-admission", legacyOff(map[string]interface{}{"deployAdmissionController": true})),
+		Entry("deployImageAnalyzer", "cg-with-image-analyzer", legacyOff(map[string]interface{}{"deployImageAnalyzer": true})),
+		Entry("legacy flags left to their defaults", "cg-with-defaults", map[string]interface{}{"deployClusterGuard": true}),
+	)
+
+	It("should accept deployClusterGuard with the legacy components off", func() {
+		resource := newFalconDeployment("cg-legacy-off", legacyOff(map[string]interface{}{"deployContainerSensor": true}))
+		Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+	})
+
+	It("should accept the legacy components without deployClusterGuard", func() {
+		resource := newFalconDeployment("cg-off-legacy-on", map[string]interface{}{})
+		Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
 	})
 })
