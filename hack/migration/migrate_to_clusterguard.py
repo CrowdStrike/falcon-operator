@@ -48,6 +48,10 @@ Field mapping notes:
     false (or absent)           -> falconClusterGuard.nodeSensor.enabled = false
     true                        -> falconClusterGuard.nodeSensor.enabled is left unset (defaults to true)
 
+  falconNodeSensor (output):
+    always replaced by node.disableCleanup = true, so deleting the FalconNodeSensor
+    skips node cleanup and FalconClusterGuard reuses the existing agent IDs
+
   falconAdmission:
     installNamespace            -> falconClusterGuard.installNamespace (skipped if already set)
     falcon                      -> falconClusterGuard.falcon           (skipped if already set)
@@ -655,7 +659,10 @@ def migrate(doc: CommentedMap, warnings: list) -> None:
     node_sensor = spec.get("falconNodeSensor")
     if node_sensor:
         migrate_node_sensor(node_sensor, fcg, warnings)
-        del spec["falconNodeSensor"]
+
+    # Deleting the FalconNodeSensor runs node cleanup, which removes the agent ID the FalconClusterGuard node sensor
+    # would otherwise reuse. The operator sets this on the FalconNodeSensor before deleting it.
+    spec["falconNodeSensor"] = CommentedMap({"node": CommentedMap({"disableCleanup": True})})
 
     if not node_sensor_enabled:
         ns = fcg.setdefault("nodeSensor", CommentedMap())
@@ -926,9 +933,11 @@ def print_next_steps(output_path: str, input_files: list[str]) -> None:
 
    kubectl apply -f {output_path}
 
-   The operator deletes the FalconNodeSensor and runs its node cleanup first.
-   FalconClusterGuard waits until the FalconNodeSensor and the namespace it owns
-   are gone; until then its Success condition names what it is waiting for:
+   The operator deletes the FalconNodeSensor without running node cleanup, since the
+   migrated manifest sets falconNodeSensor.node.disableCleanup, so the FalconClusterGuard
+   node sensor reuses the existing agent IDs. FalconClusterGuard waits until the
+   FalconNodeSensor and the namespace it owns are gone; until then its Success condition
+   names what it is waiting for:
 
    kubectl get falconclusterguard -o jsonpath='{{.items[*].status.conditions[?(@.type=="Success")].message}}'
 

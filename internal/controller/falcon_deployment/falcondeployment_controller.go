@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
@@ -314,9 +315,33 @@ func (r *FalconDeploymentReconciler) reconcileNodeSensor(ctx context.Context, lo
 			log.Error(err, "Failed to get FalconNodeSensor resource")
 			return err
 		}
+		if err := r.disableNodeCleanup(ctx, log, falconDeployment, existingNodeSensor); err != nil {
+			return err
+		}
 		return r.delete(ctx, log, falconDeployment, existingNodeSensor)
 	}
 
+	return nil
+}
+
+// disableNodeCleanup copies disableCleanup: true from the FalconDeployment to a FalconNodeSensor before it is deleted
+// during a FalconClusterGuard migration, since its finalizer reads only its own spec. This keeps the agent ID for the
+// FalconClusterGuard node sensor. It never sets false.
+func (r *FalconDeploymentReconciler) disableNodeCleanup(ctx context.Context, log logr.Logger, falconDeployment *falconv1alpha1.FalconDeployment, nodeSensor *falconv1alpha1.FalconNodeSensor) error {
+	if !ptr.Deref(falconDeployment.Spec.DeployClusterGuard, false) {
+		return nil
+	}
+	disable := falconDeployment.Spec.FalconNodeSensor.Node.NodeCleanup
+	if disable == nil || !*disable || ptr.Deref(nodeSensor.Spec.Node.NodeCleanup, false) {
+		return nil
+	}
+
+	patched := nodeSensor.DeepCopy()
+	patched.Spec.Node.NodeCleanup = ptr.To(true)
+	log.Info(fmt.Sprintf("Disabling node cleanup on FalconNodeSensor %s before deleting it", nodeSensor.Name))
+	if err := r.Client.Patch(ctx, patched, client.MergeFrom(nodeSensor)); err != nil {
+		return fmt.Errorf("unable to disable node cleanup on FalconNodeSensor %s: %w", nodeSensor.Name, err)
+	}
 	return nil
 }
 

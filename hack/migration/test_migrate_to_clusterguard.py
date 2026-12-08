@@ -276,6 +276,26 @@ def test_node_disable_cleanup_in_node_sensor():
     assert spec["falconClusterGuard"]["nodeSensor"]["disableCleanup"] is True
 
 
+@pytest.mark.parametrize("spec_yaml", [
+    "",
+    "  deployNodeSensor: false",
+    "  deployNodeSensor: true\n  falconNodeSensor:\n    installNamespace: falcon-system",
+    "  deployNodeSensor: true\n  falconNodeSensor:\n    node:\n      disableCleanup: false\n      backend: bpf",
+])
+def test_falcon_node_sensor_keeps_only_disable_cleanup(spec_yaml):
+    spec, _ = run(spec_yaml)
+    assert spec["falconNodeSensor"] == {"node": {"disableCleanup": True}}
+
+
+def test_node_disable_cleanup_false_still_copied_to_clusterguard():
+    spec, _ = run("""\
+  falconNodeSensor:
+    node:
+      disableCleanup: false
+""")
+    assert spec["falconClusterGuard"]["nodeSensor"]["disableCleanup"] is False
+
+
 def test_node_resources_in_node_sensor():
     spec, _ = run("""\
   falconNodeSensor:

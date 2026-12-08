@@ -358,6 +358,7 @@ hack/.venv/bin/pip install ruamel.yaml
    - `falconAdmission.registry` or `falconImageAnalyzer.registry` is translated into `falconClusterGuard.registry`. If neither is set, the FalconDeployment's own `registry` is translated instead, but only when the admission controller or image analyzer was deployed. The FalconDeployment's `registry` is kept for the container sensor.
 4. Sets `falconClusterGuard.nodeSensor.enabled: false` if the node sensor was not deployed, and `falconClusterGuard.imageAnalyzer.enabled: true` if the image analyzer was deployed.
 5. Sets `falconClusterGuard.controller.admissionControlEnabled: true` if the admission controller was deployed and the setting was not configured. FalconAdmission enables admission control by default, but FalconClusterGuard does not.
+6. Replaces `falconNodeSensor` with only `node.disableCleanup: true`, so the FalconClusterGuard node sensor keeps the existing Agent IDs. See [Cutover](#cutover).
 
 ### Fields that require manual attention
 
@@ -414,6 +415,10 @@ spec:
   deployNodeSensor: false
   deployAdmissionController: false
   deployImageAnalyzer: false
+  falconNodeSensor:
+    node:
+      # Keeps the existing Agent IDs; see Cutover.
+      disableCleanup: true
   falconClusterGuard:
     installNamespace: falcon-system
     nodeSensor:
@@ -440,6 +445,8 @@ While it waits, the FalconClusterGuard `Success` condition is `False` and names 
 kubectl get falconnodesensors,namespaces
 kubectl get falconclusterguard -o jsonpath='{.items[*].status.conditions[?(@.type=="Success")].message}'
 ```
+
+Deleting the FalconNodeSensor runs node cleanup, which removes `/opt/CrowdStrike` from each node, so the FalconClusterGuard node sensor registers with new Agent IDs (AIDs). To keep the existing AIDs, set `falconNodeSensor.node.disableCleanup: true` in the migrated FalconDeployment, as in the example above; the migration script always sets it. When `deployClusterGuard` is `true`, the operator sets it on the FalconNodeSensor before deleting it, so it can go in the same apply that sets `deployNodeSensor: false`.
 
 If you keep `deployContainerSensor: true` and the FalconContainer uses the FalconClusterGuard install namespace, FalconClusterGuard does not install. Set `falconClusterGuard.installNamespace` to a different namespace.
 
