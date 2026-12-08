@@ -951,7 +951,8 @@ def _peek_components(file_paths: list[str]) -> dict[str, bool]:
     return states
 
 
-def print_migration_preview(fd_doc: CommentedMap, output_path: str) -> None:
+def print_migration_preview(fd_doc: CommentedMap, output_path: str, confirm: bool) -> None:
+    """Print a summary of the migrated manifest; when confirm is true, ask before it is written."""
     sep = "─" * 60
     print(f"\n{sep}")
     print("  Migration preview")
@@ -990,6 +991,9 @@ def print_migration_preview(fd_doc: CommentedMap, output_path: str) -> None:
             print(f"\n  {mark}  falconClusterGuard.controller.admissionControlEnabled = {str(bool(ac_enabled)).lower()}")
 
     print(f"\n{sep}")
+
+    if not confirm:
+        return
 
     try:
         answer = input("\n  Proceed? [Y/n]: ").strip().lower()
@@ -1319,7 +1323,8 @@ def main() -> None:
         except ValueError as e:
             parser.error(f"--image-analyzer: {e}")
 
-    if args.interactive or not args.files:
+    interactive = args.interactive or not args.files
+    if interactive:
         (file_paths, output_path, name, fcg_image_override, fcg_image_pull_policy,
          admission_control_override, image_analyzer_override) = run_wizard(
             cli_admission_control=admission_control_override,
@@ -1345,7 +1350,7 @@ def main() -> None:
             print(f"  ⚠  {w}", file=sys.stderr)
         print(file=sys.stderr)
 
-    print_migration_preview(fd, output_path)
+    print_migration_preview(fd, output_path, confirm=interactive)
 
     _strip_comments(fd)
     _yaml = YAML()
@@ -1358,7 +1363,7 @@ def main() -> None:
 
     show_cluster_resources()
 
-    if args.interactive or not args.files:
+    if interactive:
         print_next_steps(output_path, file_paths)
 
 

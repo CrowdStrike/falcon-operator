@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from migrate_to_clusterguard import (
     migrate, migrate_node_sensor, migrate_admission, migrate_image_analyzer,
     load_files, assemble, apply_overrides, main, _peek_ac_iar_defaults, _peek_components,
+    print_migration_preview,
 )
 
 
@@ -1922,7 +1923,6 @@ def test_main_writes_output(tmp_path, monkeypatch):
     p = _write_cr_file(tmp_path, "node.yaml", "FalconNodeSensor", "installNamespace: falcon-system")
     out = tmp_path / "out.yaml"
     monkeypatch.setattr(sys, "argv", ["migrate_to_clusterguard.py", str(p), "-o", str(out)])
-    monkeypatch.setattr("builtins.input", lambda _: "y")
     main()
     assert out.exists()
     text = out.read_text()
@@ -1930,11 +1930,33 @@ def test_main_writes_output(tmp_path, monkeypatch):
     assert "falconClusterGuard" in text
 
 
+def test_main_with_files_does_not_prompt(tmp_path, monkeypatch, capsys):
+    """Without a terminal, input() raises EOFError; file mode must write the output without asking."""
+    p = _write_cr_file(tmp_path, "node.yaml", "FalconNodeSensor", "installNamespace: falcon-system")
+    out = tmp_path / "out.yaml"
+    monkeypatch.setattr(sys, "argv", ["migrate_to_clusterguard.py", str(p), "-o", str(out)])
+
+    def no_input(_prompt=""):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", no_input)
+    main()
+    assert out.exists()
+    assert "Migration preview" in capsys.readouterr().out
+
+
+def test_preview_confirm_declined_exits_without_writing(monkeypatch):
+    fd = make_deployment("deployClusterGuard: true")
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    with pytest.raises(SystemExit) as exc:
+        print_migration_preview(fd, "out.yaml", confirm=True)
+    assert exc.value.code == 0
+
+
 def test_main_custom_name(tmp_path, monkeypatch):
     p = _write_cr_file(tmp_path, "node.yaml", "FalconNodeSensor")
     out = tmp_path / "out.yaml"
     monkeypatch.setattr(sys, "argv", ["migrate_to_clusterguard.py", str(p), "-o", str(out), "--name", "my-cluster"])
-    monkeypatch.setattr("builtins.input", lambda _: "y")
     main()
     assert "my-cluster" in out.read_text()
 
@@ -1946,7 +1968,6 @@ def test_main_fcg_image_override(tmp_path, monkeypatch):
         "migrate_to_clusterguard.py", str(p), "-o", str(out),
         "--fcg-image-override", "my-registry/fcg:2.0",
     ])
-    monkeypatch.setattr("builtins.input", lambda _: "y")
     main()
     doc = yaml.load(out.read_text())
     assert doc["spec"]["falconClusterGuard"]["image"] == "my-registry/fcg:2.0"
@@ -1960,7 +1981,6 @@ def test_main_fcg_image_pull_policy(tmp_path, monkeypatch):
         "migrate_to_clusterguard.py", str(p), "-o", str(out),
         "--fcg-image-pull-policy", "Always",
     ])
-    monkeypatch.setattr("builtins.input", lambda _: "y")
     main()
     doc = yaml.load(out.read_text())
     assert doc["spec"]["falconClusterGuard"]["imagePullPolicy"] == "Always"
@@ -1971,7 +1991,6 @@ def test_main_fd_only_migration(tmp_path, monkeypatch):
                        "deployNodeSensor: true\nfalconNodeSensor:\n  installNamespace: falcon-system")
     out = tmp_path / "out.yaml"
     monkeypatch.setattr(sys, "argv", ["migrate_to_clusterguard.py", str(p), "-o", str(out)])
-    monkeypatch.setattr("builtins.input", lambda _: "y")
     main()
     doc = yaml.load(out.read_text())
     assert doc["spec"]["deployClusterGuard"] is True
