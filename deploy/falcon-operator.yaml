@@ -14544,6 +14544,7 @@ rules:
   - ""
   resources:
   - configmaps
+  - resourcequotas
   verbs:
   - create
   - delete
@@ -14572,7 +14573,6 @@ rules:
   resources:
   - deployments
   - namespaces
-  - resourcequotas
   - secrets
   - serviceaccounts
   - services
