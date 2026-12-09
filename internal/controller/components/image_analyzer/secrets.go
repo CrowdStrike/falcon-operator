@@ -56,9 +56,6 @@ func (ia *ImageAnalyzer) reconcileTLSSecret(ctx context.Context) error {
 	labels := ia.tlsSecretLabels()
 	if found {
 		// cert-manager mode was turned off; the Secret it wrote is replaced in place.
-		// RELEASE-CHECK: nothing rolls the IAR Deployment here or on renewal; it must reload its certificate from the
-		// mount. The 8.14.0-1301 IAR kept serving the old certificate after the mount updated. If the shipped IAR
-		// does not reload, add a pod template annotation that changes with the certificate mode.
 		ia.r.GetLog().Info("Regenerating the FCG Image Analyzer TLS Secret: it was written by cert-manager")
 		existing.Data = secretData
 		if existing.Labels == nil {

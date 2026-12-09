@@ -166,10 +166,6 @@ func (r *FalconClusterGuardReconciler) reconcileAPITLSSecrets(
 
 // apiCertManagerObjects returns the Issuers and Certificates that issue the API mTLS certificates in cert-manager
 // mode, in creation order: each Issuer precedes the Certificates it signs.
-//
-// RELEASE-CHECK: renewal assumes falcon-watcher and the node sensor reload the renewed gRPC certificates from their
-// mounts, as the webhook and the IAR are confirmed to. If they do not, renewal breaks the connection until the pods
-// restart.
 func apiCertManagerObjects(base components.BaseConfig) ([]*certv1.Issuer, []*certv1.Certificate) {
 	ns := base.InstallNamespace
 	objectMeta := func(kind, name string) metav1.ObjectMeta {
