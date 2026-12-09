@@ -565,3 +565,19 @@ func TestReconcileDaemonSet_ProxyPortAndVolume(t *testing.T) {
 		t.Error("expected proxy-tls volumemount after enabling guardian proxy")
 	}
 }
+
+// TestReconcileDaemonSet_PriorityClassName verifies that deploying the default PriorityClass on an existing
+// DaemonSet makes the DaemonSet use it.
+func TestReconcileDaemonSet_PriorityClassName(t *testing.T) {
+	ns := "falcon-clusterguard"
+	owner := ownerCR()
+	r := newFakeReconciler(owner)
+	reconcileAndGet(t, New(r, baseConfig(ns, owner)), r, ns, "falcon-sensor")
+
+	cfg := baseConfig(ns, owner)
+	cfg.NodeSensor.PriorityClass.Deploy = boolPtr(true)
+	ds := reconcileAndGet(t, New(r, cfg), r, ns, "falcon-sensor")
+	if got, want := ds.Spec.Template.Spec.PriorityClassName, pkgcommon.ClusterGuardNodeSensorPriorityClassName; got != want {
+		t.Errorf("PriorityClassName = %q, want %q", got, want)
+	}
+}

@@ -111,7 +111,7 @@ func (n *NodeSensor) daemonSet() (*appsv1.DaemonSet, error) {
 	podSpec := corev1.PodSpec{
 		ServiceAccountName:            pkgcommon.ClusterGuardNodeSensorServiceAccountName,
 		TerminationGracePeriodSeconds: &terminationGracePeriod,
-		PriorityClassName:             n.cfg.NodeSensor.PriorityClass.Name,
+		PriorityClassName:             n.priorityClassName(),
 		HostNetwork:                   true,
 		DNSPolicy:                     corev1.DNSClusterFirstWithHostNet,
 		HostPID:                       true,
@@ -627,6 +627,15 @@ func (n *NodeSensor) reconcileDaemonSet(ctx context.Context) error {
 				"old", existing.Spec.Template.Spec.TerminationGracePeriodSeconds,
 				"new", ds.Spec.Template.Spec.TerminationGracePeriodSeconds)
 			existing.Spec.Template.Spec.TerminationGracePeriodSeconds = ds.Spec.Template.Spec.TerminationGracePeriodSeconds
+			updated = true
+		}
+
+		// PriorityClassName
+		if ds.Spec.Template.Spec.PriorityClassName != existing.Spec.Template.Spec.PriorityClassName {
+			n.r.GetLog().V(1).Info("Updating FalconClusterGuard sensor DaemonSet: PriorityClassName changed",
+				"old", existing.Spec.Template.Spec.PriorityClassName,
+				"new", ds.Spec.Template.Spec.PriorityClassName)
+			existing.Spec.Template.Spec.PriorityClassName = ds.Spec.Template.Spec.PriorityClassName
 			updated = true
 		}
 

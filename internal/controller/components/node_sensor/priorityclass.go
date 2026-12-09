@@ -12,6 +12,16 @@ import (
 	"k8s.io/client-go/util/retry"
 )
 
+// priorityClassName is shared with reconcilePriorityClass so the DaemonSet references the PriorityClass the node
+// sensor deploys.
+func (n *NodeSensor) priorityClassName() string {
+	pc := n.cfg.NodeSensor.PriorityClass
+	if pc.Name == "" && pc.Deploy != nil && *pc.Deploy {
+		return pkgcommon.ClusterGuardNodeSensorPriorityClassName
+	}
+	return pc.Name
+}
+
 // reconcilePriorityClass creates or updates a PriorityClass when Deploy is true.
 // If a name is provided but Deploy is false or nil, no PriorityClass is created —
 // the caller is expected to reference an existing cluster-level resource by name.
@@ -22,11 +32,7 @@ func (n *NodeSensor) reconcilePriorityClass(ctx context.Context) error {
 		return nil
 	}
 
-	name := pc.Name
-	if name == "" {
-		name = pkgcommon.ClusterGuardNodeSensorPriorityClassName
-	}
-
+	name := n.priorityClassName()
 	desired := assets.PriorityClass(name, pc.Value)
 	n.withAppLabels(desired.Labels, pkgcommon.ClusterGuardNodeSensorAppName)
 
