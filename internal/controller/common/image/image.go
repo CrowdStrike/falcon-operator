@@ -16,15 +16,14 @@ import (
 
 // Resolver is the minimal interface required to resolve and store the sensor image.
 type Resolver interface {
-	GetK8sReader() client.Reader
 	Status() client.StatusWriter
 }
 
 // Config holds the spec fields needed to resolve the sensor image URI.
 type Config struct {
-	Image              string
-	FalconAPI          *falconv1alpha1.FalconAPI
-	FalconSecret       falconv1alpha1.FalconSecret
+	Image string
+	// APIConfig is nil without Falcon API credentials.
+	APIConfig          *falcon.ApiConfig
 	Version            *string
 	RelatedImageEnvVar string
 	BuildStage         string
@@ -36,7 +35,7 @@ type Config struct {
 // is crowdstrike, and Falcon API credentials are configured. Credentials alone are not enough, since they are also
 // required at runtime (e.g. by the Image Analyzer) when the image is hosted in a private registry.
 func Discover(cfg Config) bool {
-	return cfg.Image == "" && cfg.CrowdStrikeRegistry && cfg.FalconAPI.IsConfigured(cfg.FalconSecret)
+	return cfg.Image == "" && cfg.CrowdStrikeRegistry && cfg.APIConfig != nil
 }
 
 // lastTag queries the CrowdStrike registry for the newest Cluster Guard tag. It is a variable so tests can stub the registry.
@@ -82,15 +81,10 @@ func URI(ctx context.Context, r Resolver, cfg Config, status *falconv1alpha1.Fal
 
 	imageTag, err := SetTag(ctx, r, cfg, status, obj)
 	if err != nil {
-		return "", fmt.Errorf("failed to set Falcon Cluster Guard Image version: %v", err)
-	}
-
-	cloud, err := cfg.FalconAPI.FalconCloudWithSecret(ctx, r.GetK8sReader(), cfg.FalconSecret)
-	if err != nil {
 		return "", err
 	}
 
-	return fmt.Sprintf("%s:%s", falcon_registry.ClusterGuardImageURI(cloud, cfg.BuildStage), imageTag), nil
+	return fmt.Sprintf("%s:%s", falcon_registry.ClusterGuardImageURI(cfg.APIConfig.Cloud, cfg.BuildStage), imageTag), nil
 }
 
 func SetTag(ctx context.Context, r Resolver, cfg Config, status *falconv1alpha1.FalconCRStatus, obj client.Object) (string, error) {
@@ -118,12 +112,7 @@ func SetTag(ctx context.Context, r Resolver, cfg Config, status *falconv1alpha1.
 	}
 
 	// Otherwise, get the newest version matching the requested version string
-	apiConfig, err := apiConfigFor(ctx, r, cfg)
-	if err != nil {
-		return "", err
-	}
-
-	tag, err := lastTag(ctx, apiConfig, cfg.BuildStage, cfg.Version)
+	tag, err := lastTag(ctx, cfg.APIConfig, cfg.BuildStage, cfg.Version)
 	if err == nil {
 		status.Sensor = common.ImageVersion(tag)
 	}
@@ -144,12 +133,6 @@ func getTag(status *falconv1alpha1.FalconCRStatus) (string, error) {
 		return *status.Sensor, nil
 	}
 	return "", fmt.Errorf("unable to get Falcon Cluster Guard container image version")
-}
-
-func apiConfigFor(ctx context.Context, r Resolver, cfg Config) (*falcon.ApiConfig, error) {
-	apiCfg, err := cfg.FalconAPI.ApiConfigWithSecret(ctx, r.GetK8sReader(), cfg.FalconSecret)
-	apiCfg.Context = ctx
-	return apiCfg, err
 }
 
 func versionLock(cfg Config, status *falconv1alpha1.FalconCRStatus) bool {

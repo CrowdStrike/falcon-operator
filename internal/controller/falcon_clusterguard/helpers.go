@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"reflect"
 
@@ -10,7 +11,9 @@ import (
 	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/internal/controller/common/image"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
+	falcon_api "github.com/crowdstrike/falcon-operator/pkg/falcon_api"
 	"github.com/crowdstrike/falcon-operator/pkg/registry/pulltoken"
+	"github.com/crowdstrike/gofalcon/falcon"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -22,13 +25,48 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
+// injectFalconSecretData replaces the sensitive spec values with those in the FalconSecret. Only the CID falls back to
+// the spec when the FalconSecret has no falcon-cid.
 func (r *FalconClusterGuardReconciler) injectFalconSecretData(ctx context.Context, fcg *falconv1alpha1.FalconClusterGuard) error {
 	r.log.V(1).Info("Injecting Falcon secret data into Spec.FalconAPI - sensitive manifest values will be overwritten with values in k8s secret")
-	return k8sutils.InjectFalconSecretData(ctx, r, fcg)
+	falconCID := fcg.Spec.Falcon.CID
+	var apiCID *string
+	if fcg.Spec.FalconAPI != nil {
+		apiCID = fcg.Spec.FalconAPI.CID
+	}
+	if err := k8sutils.InjectFalconSecretData(ctx, r, fcg); err != nil {
+		return err
+	}
+	if fcg.Spec.Falcon.CID == nil {
+		fcg.Spec.Falcon.CID = falconCID
+		fcg.Spec.FalconAPI.CID = apiCID
+	}
+	return nil
 }
 
-func (r *FalconClusterGuardReconciler) reconcileImagePullSecret(ctx context.Context, req ctrl.Request, fcg *falconv1alpha1.FalconClusterGuard) error {
-	token, err := pulltoken.CrowdStrike(ctx, r.apiConfig)
+func falconAPIConfig(fcg *falconv1alpha1.FalconClusterGuard) *falcon.ApiConfig {
+	fa := fcg.Spec.FalconAPI.API()
+	if fa == nil || fa.ClientId == "" || fa.ClientSecret == "" {
+		return nil
+	}
+	return fa.ApiConfig()
+}
+
+func resolveCID(ctx context.Context, fcg *falconv1alpha1.FalconClusterGuard, apiConfig *falcon.ApiConfig) (string, error) {
+	if fcg.Spec.Falcon.CID != nil {
+		return *fcg.Spec.Falcon.CID, nil
+	}
+	if fcg.Spec.FalconAPI != nil && fcg.Spec.FalconAPI.CID != nil {
+		return *fcg.Spec.FalconAPI.CID, nil
+	}
+	if apiConfig == nil {
+		return "", errors.New("cannot resolve CID: set falcon.cid, or Falcon API credentials to look it up")
+	}
+	return falcon_api.FalconCID(ctx, nil, apiConfig)
+}
+
+func (r *FalconClusterGuardReconciler) reconcileImagePullSecret(ctx context.Context, req ctrl.Request, fcg *falconv1alpha1.FalconClusterGuard, apiConfig *falcon.ApiConfig) error {
+	token, err := pulltoken.CrowdStrike(ctx, apiConfig)
 	if err != nil {
 		r.log.Error(err, "Failed to get CrowdStrike registry pull token")
 		return err

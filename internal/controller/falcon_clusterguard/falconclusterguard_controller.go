@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -16,9 +17,7 @@ import (
 	"github.com/crowdstrike/falcon-operator/internal/controller/components/node_sensor"
 	"github.com/crowdstrike/falcon-operator/internal/controller/predicates"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
-	falcon_api "github.com/crowdstrike/falcon-operator/pkg/falcon_api"
 	"github.com/crowdstrike/falcon-operator/version"
-	"github.com/crowdstrike/gofalcon/falcon"
 	"github.com/go-logr/logr"
 	arv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
@@ -62,9 +61,6 @@ type FalconClusterGuardReconciler struct {
 	OpenShift            bool
 	CertManagerInstalled bool
 	log                  logr.Logger
-	apiConfig            *falcon.ApiConfig
-	cid                  string
-	cloud                string
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -217,42 +213,25 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 		}
 	}
 
-	if r.apiConfig == nil && falconClusterGuard.Spec.FalconAPI != nil {
-		apiConfig, err := falconClusterGuard.Spec.FalconAPI.API().ApiConfigWithSecret(ctx, r.Reader, falconClusterGuard.Spec.FalconSecret)
-		if err != nil {
-			r.log.Error(err, "Failed to build Falcon API config")
-			return ctrl.Result{}, err
-		}
-		r.apiConfig = apiConfig
+	apiConfig := falconAPIConfig(falconClusterGuard)
+	cid, err := resolveCID(ctx, falconClusterGuard, apiConfig)
+	if err != nil {
+		r.log.Error(err, "Failed to resolve Falcon CID")
+		return ctrl.Result{}, err
 	}
 
-	if r.cid == "" {
-		// CID priority: Falcon.CID (sensor spec) → FalconAPI.CID (API spec) → fetch via API credentials
-		var cidOverride *string
-		if falconClusterGuard.Spec.Falcon.CID != nil {
-			cidOverride = falconClusterGuard.Spec.Falcon.CID
-		} else if falconClusterGuard.Spec.FalconAPI != nil {
-			cidOverride = falconClusterGuard.Spec.FalconAPI.CID
-		}
-		if cidOverride == nil && r.apiConfig == nil {
-			return ctrl.Result{}, fmt.Errorf("cannot resolve CID: neither Falcon.CID nor FalconAPI credentials are configured")
-		}
-		cid, err := falcon_api.FalconCID(ctx, cidOverride, r.apiConfig)
-		if err != nil {
-			r.log.Error(err, "Failed to resolve Falcon CID")
-			return ctrl.Result{}, err
-		}
-		r.cid = cid
+	crowdStrikeRegistry := falconClusterGuard.Spec.Registry.Type == falconv1alpha1.RegistryTypeFalconClusterGuardCrowdStrike
+	if crowdStrikeRegistry && apiConfig == nil {
+		return ctrl.Result{}, errors.New("registry.type crowdstrike requires Falcon API credentials: set falcon_api.client_id and falcon_api.client_secret, or falconSecret")
 	}
 
 	imgCfg := image.Config{
 		Image:               falconClusterGuard.Spec.Image,
-		FalconAPI:           falconClusterGuard.Spec.FalconAPI.API(),
-		FalconSecret:        falconClusterGuard.Spec.FalconSecret,
+		APIConfig:           apiConfig,
 		Version:             falconClusterGuard.Spec.Version,
 		RelatedImageEnvVar:  "RELATED_IMAGE_CLUSTER_GUARD",
 		BuildStage:          string(falconClusterGuard.Spec.Internal.GetBuildStage()),
-		CrowdStrikeRegistry: falconClusterGuard.Spec.Registry.Type == falconv1alpha1.RegistryTypeFalconClusterGuardCrowdStrike,
+		CrowdStrikeRegistry: crowdStrikeRegistry,
 	}
 
 	// Image being set will override other image-based settings.
@@ -311,8 +290,8 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 	}
 
 	imagePullSecrets := falconClusterGuard.Spec.ImagePullSecrets
-	if falconClusterGuard.Spec.Registry.Type == falconv1alpha1.RegistryTypeFalconClusterGuardCrowdStrike {
-		if err := r.reconcileImagePullSecret(ctx, req, falconClusterGuard); err != nil {
+	if crowdStrikeRegistry {
+		if err := r.reconcileImagePullSecret(ctx, req, falconClusterGuard, apiConfig); err != nil {
 			return ctrl.Result{}, err
 		}
 		csSecret := corev1.LocalObjectReference{Name: common.FalconPullSecretName}
@@ -329,7 +308,7 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 		Image:                imageURI,
 		ImagePullPolicy:      falconClusterGuard.Spec.ImagePullPolicy,
 		ImagePullSecrets:     imagePullSecrets,
-		Cid:                  r.cid,
+		Cid:                  cid,
 		Falcon:               falconClusterGuard.Spec.Falcon,
 		OpenShift:            r.OpenShift,
 		CertManager:          falconClusterGuard.Spec.CertManager,

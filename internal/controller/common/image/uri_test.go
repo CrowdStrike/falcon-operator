@@ -19,8 +19,6 @@ type fakeResolver struct {
 	client.Client
 }
 
-func (f fakeResolver) GetK8sReader() client.Reader { return f.Client }
-
 type lastTagCall struct {
 	called     bool
 	buildStage string
@@ -53,13 +51,13 @@ func newResolver(t *testing.T) (fakeResolver, *falconv1alpha1.FalconClusterGuard
 	return fakeResolver{Client: c}, fcg
 }
 
-func credentials() *falconv1alpha1.FalconAPI {
-	return &falconv1alpha1.FalconAPI{ClientId: "id", ClientSecret: "secret", CloudRegion: "us-1"}
+func credentials() *falcon.ApiConfig {
+	return &falcon.ApiConfig{ClientId: "id", ClientSecret: "secret", Cloud: falcon.CloudUs1}
 }
 
 // discoverable returns a Config for which the image is discovered from the CrowdStrike registry.
 func discoverable() Config {
-	return Config{FalconAPI: credentials(), CrowdStrikeRegistry: true}
+	return Config{APIConfig: credentials(), CrowdStrikeRegistry: true}
 }
 
 func TestDiscover(t *testing.T) {
@@ -69,8 +67,8 @@ func TestDiscover(t *testing.T) {
 		want bool
 	}{
 		{name: "crowdstrike registry with credentials", cfg: discoverable(), want: true},
-		{name: "image set", cfg: Config{Image: "myregistry.io/fcg:1.2.3", FalconAPI: credentials(), CrowdStrikeRegistry: true}},
-		{name: "private registry with credentials", cfg: Config{FalconAPI: credentials()}},
+		{name: "image set", cfg: Config{Image: "myregistry.io/fcg:1.2.3", APIConfig: credentials(), CrowdStrikeRegistry: true}},
+		{name: "private registry with credentials", cfg: Config{APIConfig: credentials()}},
 		{name: "crowdstrike registry without credentials", cfg: Config{CrowdStrikeRegistry: true}},
 	}
 	for _, tt := range tests {
@@ -94,7 +92,7 @@ func TestURI(t *testing.T) {
 	}{
 		{
 			name:       "image set takes precedence over registry discovery",
-			cfg:        Config{Image: "myregistry.io/fcg:1.2.3", FalconAPI: credentials()},
+			cfg:        Config{Image: "myregistry.io/fcg:1.2.3", APIConfig: credentials()},
 			wantURI:    "myregistry.io/fcg:1.2.3",
 			wantSensor: "1.2.3",
 		},
@@ -115,21 +113,36 @@ func TestURI(t *testing.T) {
 		},
 		{
 			name:         "stage build stage discovers from the stage repository",
-			cfg:          Config{FalconAPI: credentials(), CrowdStrikeRegistry: true, BuildStage: "stage"},
+			cfg:          Config{APIConfig: credentials(), CrowdStrikeRegistry: true, BuildStage: "stage"},
 			wantURI:      "registry.crowdstrike.com/falcon-clusterguard/stage/falcon-clusterguard:7.40.0-1234",
 			wantSensor:   "7.40.0-1234",
 			wantRegistry: true,
 		},
 		{
+			name:         "gov cloud discovers from the gov registry",
+			cfg:          Config{APIConfig: &falcon.ApiConfig{ClientId: "id", ClientSecret: "secret", Cloud: falcon.CloudUsGov2}, CrowdStrikeRegistry: true},
+			wantURI:      "registry.us-gov-2.crowdstrike.mil/falcon-clusterguard/release/falcon-clusterguard:7.40.0-1234",
+			wantSensor:   "7.40.0-1234",
+			wantRegistry: true,
+		},
+		{
+			// The fake credentials would fail cloud autodiscovery, so this passes only if the image URI skips it.
+			name:         "autodiscover cloud discovers from the commercial registry",
+			cfg:          Config{APIConfig: &falcon.ApiConfig{ClientId: "id", ClientSecret: "secret", Cloud: falcon.CloudAutoDiscover}, CrowdStrikeRegistry: true},
+			wantURI:      "registry.crowdstrike.com/falcon-clusterguard/release/falcon-clusterguard:7.40.0-1234",
+			wantSensor:   "7.40.0-1234",
+			wantRegistry: true,
+		},
+		{
 			name:         "private registry with credentials uses related image",
-			cfg:          Config{FalconAPI: credentials()},
+			cfg:          Config{APIConfig: credentials()},
 			relatedImage: "registry.example.com/fcg:4.5.6",
 			wantURI:      "registry.example.com/fcg:4.5.6",
 			wantSensor:   "4.5.6",
 		},
 		{
 			name:    "private registry with credentials requires an image",
-			cfg:     Config{FalconAPI: credentials()},
+			cfg:     Config{APIConfig: credentials()},
 			wantErr: true,
 		},
 		{
