@@ -106,7 +106,7 @@ func sharedObjects(fcg *falconv1alpha1.FalconClusterGuard) []*metav1.PartialObje
 
 	var objs []*metav1.PartialObjectMetadata
 	// Created by FalconNodeSensor under the name in its spec, which the migration copies.
-	if pc := fcg.Spec.NodeSensor.PriorityClass; fcg.Spec.NodeSensor.IsEnabled() && pc.Deploy != nil && *pc.Deploy {
+	if pc := fcg.Spec.NodeSensor.PriorityClass; fcg.Spec.NodeSensor.IsEnabled() && fcg.Spec.NodeSensor.DeploysPriorityClass() {
 		name := pc.Name
 		if name == "" {
 			name = common.ClusterGuardNodeSensorPriorityClassName

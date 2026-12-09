@@ -10,12 +10,14 @@ import (
 	"github.com/go-logr/logr"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -79,6 +81,27 @@ func baseConfig(namespace string, owner *falconv1alpha1.FalconClusterGuard) Conf
 			Request: ctrl.Request{NamespacedName: types.NamespacedName{Name: owner.Name}},
 		},
 	}
+}
+
+const testNamespace = "falcon-clusterguard"
+
+func boolPtr(b bool) *bool { return &b }
+
+func newTestNodeSensor(t *testing.T, spec falconv1alpha1.FalconClusterGuardNodeSpec) (*fakeReconciler, *falconv1alpha1.FalconClusterGuard, *NodeSensor) {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = falconv1alpha1.AddToScheme(scheme)
+
+	owner := ownerCR()
+	owner.UID = "uid-test-fcg"
+	r := &fakeReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(owner).WithStatusSubresource(owner).Build()}
+	cfg := baseConfig(testNamespace, owner)
+	cfg.Status = &owner.Status
+	cfg.Cid = "abc123-xx"
+	cfg.NodeSensor = spec
+	return r, owner, New(r, cfg)
 }
 
 // reconcileAndGet runs reconcileDaemonSet and returns the live DaemonSet from the fake API.
@@ -579,5 +602,43 @@ func TestReconcileDaemonSet_PriorityClassName(t *testing.T) {
 	ds := reconcileAndGet(t, New(r, cfg), r, ns, "falcon-sensor")
 	if got, want := ds.Spec.Template.Spec.PriorityClassName, pkgcommon.ClusterGuardNodeSensorPriorityClassName; got != want {
 		t.Errorf("PriorityClassName = %q, want %q", got, want)
+	}
+}
+
+// TestReconcile_GKEAutopilotPriorityClass verifies that GKE Autopilot deploys the default PriorityClass without
+// priorityClass.deploy, and uses a named PriorityClass without creating it.
+func TestReconcile_GKEAutopilotPriorityClass(t *testing.T) {
+	tests := []struct {
+		name       string
+		pcName     string
+		wantName   string
+		wantCreate bool
+	}{
+		{name: "default", wantName: pkgcommon.ClusterGuardNodeSensorPriorityClassName, wantCreate: true},
+		{name: "existing name", pcName: "existing", wantName: "existing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
+				GKE:           falconv1alpha1.FalconClusterGuardAutoPilot{Enabled: boolPtr(true)},
+				PriorityClass: falconv1alpha1.FalconClusterGuardPriorityClassConfig{Name: tt.pcName},
+			})
+			if _, err := n.Reconcile(ctx); err != nil {
+				t.Fatalf("Reconcile() error: %v", err)
+			}
+
+			ds := &appsv1.DaemonSet{}
+			if err := r.Get(ctx, client.ObjectKeyFromObject(n.sensorDaemonSetRef()), ds); err != nil {
+				t.Fatal(err)
+			}
+			if got := ds.Spec.Template.Spec.PriorityClassName; got != tt.wantName {
+				t.Errorf("PriorityClassName = %q, want %q", got, tt.wantName)
+			}
+			err := r.Get(ctx, types.NamespacedName{Name: tt.wantName}, &schedulingv1.PriorityClass{})
+			if created := err == nil; created != tt.wantCreate {
+				t.Errorf("PriorityClass %q created = %v, want %v (err: %v)", tt.wantName, created, tt.wantCreate, err)
+			}
+		})
 	}
 }

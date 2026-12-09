@@ -14,7 +14,7 @@ import (
 // FalconClusterGuard controller's Owns watches see it change or get deleted.
 func TestCreatedObjectsAreCached(t *testing.T) {
 	proxyPort := int32(48080)
-	r, owner, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
+	r, owner, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
 		PriorityClass: falconv1alpha1.FalconClusterGuardPriorityClassConfig{Deploy: boolPtr(true)},
 		Guardian: falconv1alpha1.FalconClusterGuardGuardian{
 			Proxy: falconv1alpha1.FalconClusterGuardGuardianProxy{Enabled: boolPtr(true), Port: &proxyPort},

@@ -71,6 +71,7 @@ func (i FalconClusterGuardInternal) GetBuildStage() FalconBuildStage {
 }
 
 // FalconClusterGuardNodeSpec defines configuration for the node sensor DaemonSet deployed by FalconClusterGuard.
+// +kubebuilder:validation:XValidation:rule="!has(self.priorityClass) || !has(self.priorityClass.value) || (has(self.priorityClass.deploy) && self.priorityClass.deploy) || (!has(self.priorityClass.name) && has(self.gke) && has(self.gke.autopilot) && self.gke.autopilot)",message="priorityClass.value requires priorityClass.deploy to be true, or gke.autopilot without priorityClass.name"
 type FalconClusterGuardNodeSpec struct {
 	// Enabled controls whether the node sensor DaemonSet is deployed. Defaults to true.
 	// +kubebuilder:default:=true
@@ -327,6 +328,15 @@ func (s *FalconClusterGuardNodeSpec) GetCleanupTimeout() time.Duration {
 		return ClusterGuardNodeCleanupTimeoutDefault
 	}
 	return s.CleanupTimeout.Duration
+}
+
+// DeploysPriorityClass reports whether the operator creates the node sensor PriorityClass. GKE Autopilot needs one,
+// so it is deployed there unless the user names an existing class.
+func (s *FalconClusterGuardNodeSpec) DeploysPriorityClass() bool {
+	if s.PriorityClass.Deploy != nil && *s.PriorityClass.Deploy {
+		return true
+	}
+	return s.PriorityClass.Name == "" && s.GKE.Enabled != nil && *s.GKE.Enabled
 }
 
 func (s *FalconClusterGuardController) IsEnabled() bool {
@@ -646,6 +656,7 @@ type FalconClusterGuardAutoPilot struct {
 // FalconClusterGuardPriorityClassConfig defines priority class settings for the node sensor DaemonSet.
 type FalconClusterGuardPriorityClassConfig struct {
 	// Enables the operator to deploy a PriorityClass instead of rolling your own. Default is false.
+	// With GKE Autopilot enabled and no Name set, the operator deploys one regardless.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Deploy Priority Class to cluster",order=2
 	Deploy *bool `json:"deploy,omitempty"`
 
@@ -653,7 +664,8 @@ type FalconClusterGuardPriorityClassConfig struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Name of the Priority Class to use",order=2
 	Name string `json:"name,omitempty"`
 
-	// Value of the priority class to use for the DaemonSet. Requires the Deploy field to be set to true.
+	// Value of the priority class to use for the DaemonSet. Requires the operator to deploy the priority class:
+	// Deploy is true, or GKE Autopilot is enabled and Name is not set.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Priority Class Value",order=3
 	Value *int32 `json:"value,omitempty"`
 }

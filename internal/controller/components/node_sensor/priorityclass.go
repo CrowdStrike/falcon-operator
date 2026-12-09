@@ -16,19 +16,18 @@ import (
 // sensor deploys.
 func (n *NodeSensor) priorityClassName() string {
 	pc := n.cfg.NodeSensor.PriorityClass
-	if pc.Name == "" && pc.Deploy != nil && *pc.Deploy {
+	if pc.Name == "" && n.cfg.NodeSensor.DeploysPriorityClass() {
 		return pkgcommon.ClusterGuardNodeSensorPriorityClassName
 	}
 	return pc.Name
 }
 
-// reconcilePriorityClass creates or updates a PriorityClass when Deploy is true.
-// If a name is provided but Deploy is false or nil, no PriorityClass is created —
-// the caller is expected to reference an existing cluster-level resource by name.
+// reconcilePriorityClass creates or updates a PriorityClass when the operator deploys one.
+// Otherwise a provided name references an existing cluster-level resource.
 // When no name is specified the default is a fixed cluster-wide constant — see rbac.go serviceAccount() for rationale.
 func (n *NodeSensor) reconcilePriorityClass(ctx context.Context) error {
 	pc := n.cfg.NodeSensor.PriorityClass
-	if pc.Deploy == nil || !*pc.Deploy {
+	if !n.cfg.NodeSensor.DeploysPriorityClass() {
 		return nil
 	}
 

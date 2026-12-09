@@ -175,6 +175,47 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 		})
 	})
 
+	Context("When validating the node sensor priority class", func() {
+		ctx := context.Background()
+
+		newClusterGuard := func(name string, gke *bool, pc falconv1alpha1.FalconClusterGuardPriorityClassConfig) *falconv1alpha1.FalconClusterGuard {
+			resource := &falconv1alpha1.FalconClusterGuard{
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+			}
+			resource.Spec.NodeSensor.GKE.Enabled = gke
+			resource.Spec.NodeSensor.PriorityClass = pc
+			return resource
+		}
+
+		DescribeTable("should reject priorityClass.value when the operator does not deploy the PriorityClass",
+			func(name string, gke *bool, pc falconv1alpha1.FalconClusterGuardPriorityClassConfig) {
+				err := k8sClient.Create(ctx, newClusterGuard(name, gke, pc))
+				Expect(errors.IsInvalid(err)).To(BeTrue())
+				Expect(err.Error()).To(ContainSubstring("priorityClass.value requires"))
+			},
+			Entry("value only", "pc-value-only", nil,
+				falconv1alpha1.FalconClusterGuardPriorityClassConfig{Value: ptr.To(int32(1000))}),
+			Entry("deploy false", "pc-value-deploy-false", nil,
+				falconv1alpha1.FalconClusterGuardPriorityClassConfig{Deploy: ptr.To(false), Value: ptr.To(int32(1000))}),
+			Entry("GKE Autopilot with a name", "pc-value-gke-name", ptr.To(true),
+				falconv1alpha1.FalconClusterGuardPriorityClassConfig{Name: "existing", Value: ptr.To(int32(1000))}),
+			Entry("GKE Autopilot false", "pc-value-gke-false", ptr.To(false),
+				falconv1alpha1.FalconClusterGuardPriorityClassConfig{Value: ptr.To(int32(1000))}),
+		)
+
+		DescribeTable("should accept a value for a priority class the operator deploys",
+			func(name string, gke *bool, pc falconv1alpha1.FalconClusterGuardPriorityClassConfig) {
+				resource := newClusterGuard(name, gke, pc)
+				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+				Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+			},
+			Entry("deploy", "pc-value-deploy", nil,
+				falconv1alpha1.FalconClusterGuardPriorityClassConfig{Deploy: ptr.To(true), Value: ptr.To(int32(1000))}),
+			Entry("GKE Autopilot", "pc-value-gke", ptr.To(true),
+				falconv1alpha1.FalconClusterGuardPriorityClassConfig{Value: ptr.To(int32(1000))}),
+		)
+	})
+
 	Context("When validating the internal build stage", func() {
 		ctx := context.Background()
 

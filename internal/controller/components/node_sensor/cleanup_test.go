@@ -15,33 +15,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
-
-const cleanupTestNamespace = "falcon-clusterguard"
-
-func boolPtr(b bool) *bool { return &b }
-
-func newCleanupTestSensor(t *testing.T, spec falconv1alpha1.FalconClusterGuardNodeSpec) (*fakeReconciler, *falconv1alpha1.FalconClusterGuard, *NodeSensor) {
-	t.Helper()
-	scheme := runtime.NewScheme()
-	_ = clientgoscheme.AddToScheme(scheme)
-	_ = falconv1alpha1.AddToScheme(scheme)
-
-	owner := ownerCR()
-	owner.UID = "uid-test-fcg"
-	r := &fakeReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).
-		WithObjects(owner).WithStatusSubresource(owner).Build()}
-	cfg := baseConfig(cleanupTestNamespace, owner)
-	cfg.Status = &owner.Status
-	cfg.Cid = "abc123-xx"
-	cfg.NodeSensor = spec
-	return r, owner, New(r, cfg)
-}
 
 // controlledBy lists every object of the kinds the node sensor creates that is controlled by owner.
 func controlledBy(t *testing.T, c client.Client, owner client.Object) []string {
@@ -90,13 +66,13 @@ func getPersistedOwner(t *testing.T, r *fakeReconciler, owner *falconv1alpha1.Fa
 
 func dsExists(t *testing.T, r *fakeReconciler, name string) bool {
 	t.Helper()
-	err := r.Get(context.Background(), types.NamespacedName{Name: name, Namespace: cleanupTestNamespace}, &appsv1.DaemonSet{})
+	err := r.Get(context.Background(), types.NamespacedName{Name: name, Namespace: testNamespace}, &appsv1.DaemonSet{})
 	return err == nil
 }
 
 func TestReconcile_ReportsDaemonSetReadiness(t *testing.T) {
 	ctx := context.Background()
-	r, owner, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
+	r, owner, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
 	reconcileCondition := func(status appsv1.DaemonSetStatus) *metav1.Condition {
 		t.Helper()
 		ds := &appsv1.DaemonSet{}
@@ -128,7 +104,7 @@ func TestReconcile_ReportsDaemonSetReadiness(t *testing.T) {
 func TestCleanup_DisableCleanupDeletesWithoutNodeCleanup(t *testing.T) {
 	ctx := context.Background()
 	proxyPort := int32(48080)
-	r, owner, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
+	r, owner, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
 		NodeCleanup:   boolPtr(true),
 		PriorityClass: falconv1alpha1.FalconClusterGuardPriorityClassConfig{Deploy: boolPtr(true)},
 		Guardian: falconv1alpha1.FalconClusterGuardGuardian{
@@ -162,7 +138,7 @@ func TestCleanup_DisableCleanupDeletesWithoutNodeCleanup(t *testing.T) {
 
 func TestCleanup_RunsNodeCleanupBeforeDeleting(t *testing.T) {
 	ctx := context.Background()
-	r, owner, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
+	r, owner, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
 		PriorityClass: falconv1alpha1.FalconClusterGuardPriorityClassConfig{Deploy: boolPtr(true)},
 	})
 	startNodeCleanup(t, r, n, 1)
@@ -227,7 +203,7 @@ func startNodeCleanup(t *testing.T, r *fakeReconciler, n *NodeSensor, nodes int3
 
 func cleanupPod(name string, phase corev1.PodPhase, initWaitingReason string) *corev1.Pod {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: cleanupTestNamespace,
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace,
 			Labels: map[string]string{"app": "falcon-sensor-cleanup"}},
 		Spec:   corev1.PodSpec{NodeName: name + "-node"},
 		Status: corev1.PodStatus{Phase: phase},
@@ -243,7 +219,7 @@ func cleanupPod(name string, phase corev1.PodPhase, initWaitingReason string) *c
 
 func TestCleanup_ProceedsWhenCleanupPodsFail(t *testing.T) {
 	ctx := context.Background()
-	r, owner, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
+	r, owner, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
 	startNodeCleanup(t, r, n, 4)
 
 	for _, pod := range []*corev1.Pod{
@@ -261,7 +237,7 @@ func TestCleanup_ProceedsWhenCleanupPodsFail(t *testing.T) {
 	}
 
 	pod := &corev1.Pod{}
-	if err := r.Get(ctx, types.NamespacedName{Name: "cleaning", Namespace: cleanupTestNamespace}, pod); err != nil {
+	if err := r.Get(ctx, types.NamespacedName{Name: "cleaning", Namespace: testNamespace}, pod); err != nil {
 		t.Fatal(err)
 	}
 	pod.Status = cleanupPod("cleaning", corev1.PodPending, "ImagePullBackOff").Status
@@ -306,7 +282,7 @@ func TestCleanup_ProceedsAfterCleanupTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			r, owner, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{CleanupTimeout: tc.spec})
+			r, owner, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{CleanupTimeout: tc.spec})
 			cleanupDS := startNodeCleanup(t, r, n, 2)
 			// One node never finishes, for example because its cleanup pod cannot be scheduled.
 			if err := r.Create(ctx, cleanupPod("pending", corev1.PodPending, "")); err != nil {
@@ -337,7 +313,7 @@ func TestCleanup_ProceedsAfterCleanupTimeout(t *testing.T) {
 // cleanupTimeout in total but must not be cut short while nodes are still finishing.
 func TestCleanup_ProgressRestartsCleanupTimeout(t *testing.T) {
 	ctx := context.Background()
-	r, owner, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
+	r, owner, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
 	cleanupDS := startNodeCleanup(t, r, n, 3)
 	ageCleanupDaemonSet(t, r, cleanupDS, 3*falconv1alpha1.ClusterGuardNodeCleanupTimeoutDefault)
 	for _, pod := range []*corev1.Pod{
@@ -354,7 +330,7 @@ func TestCleanup_ProgressRestartsCleanupTimeout(t *testing.T) {
 	}
 
 	pod := &corev1.Pod{}
-	if err := r.Get(ctx, types.NamespacedName{Name: "recent", Namespace: cleanupTestNamespace}, pod); err != nil {
+	if err := r.Get(ctx, types.NamespacedName{Name: "recent", Namespace: testNamespace}, pod); err != nil {
 		t.Fatal(err)
 	}
 	pod.Status = initializedPod("recent", falconv1alpha1.ClusterGuardNodeCleanupTimeoutDefault+time.Minute).Status
@@ -371,7 +347,7 @@ func TestCleanup_ProgressRestartsCleanupTimeout(t *testing.T) {
 
 func TestCleanup_WaitsUntilCleanupDaemonSetIsSynced(t *testing.T) {
 	ctx := context.Background()
-	r, _, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
+	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
 	cleanupDS := startNodeCleanup(t, r, n, 0)
 	cleanupDS.Status.ObservedGeneration = 0
 	if err := r.Status().Update(ctx, cleanupDS); err != nil {
@@ -391,7 +367,7 @@ func TestCleanup_WaitsUntilCleanupDaemonSetIsSynced(t *testing.T) {
 
 func TestCleanup_FinishesWhenNoNodesNeedCleanup(t *testing.T) {
 	ctx := context.Background()
-	r, owner, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
+	r, owner, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
 	startNodeCleanup(t, r, n, 0)
 
 	if result, err := n.Cleanup(ctx); err != nil || result.RequeueAfter > 0 {
@@ -404,7 +380,7 @@ func TestCleanup_FinishesWhenNoNodesNeedCleanup(t *testing.T) {
 
 func TestCleanup_UsesImageOfExistingDaemonSet(t *testing.T) {
 	ctx := context.Background()
-	r, owner, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
+	r, owner, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
 	n.cfg.ImagePullPolicy = corev1.PullNever
 	n.cfg.ImagePullSecrets = []corev1.LocalObjectReference{{Name: pkgcommon.FalconPullSecretName}}
 	if _, err := n.Reconcile(ctx); err != nil {
@@ -412,7 +388,7 @@ func TestCleanup_UsesImageOfExistingDaemonSet(t *testing.T) {
 	}
 
 	// While the FalconClusterGuard is being deleted, the image is not resolved from the spec.
-	cfg := baseConfig(cleanupTestNamespace, owner)
+	cfg := baseConfig(testNamespace, owner)
 	cfg.Status = &owner.Status
 	cfg.Image = ""
 	deleting := New(r, cfg)
@@ -442,7 +418,7 @@ func TestCleanup_UsesImageOfExistingDaemonSet(t *testing.T) {
 func TestCleanup_UsesSchedulingOfExistingDaemonSet(t *testing.T) {
 	ctx := context.Background()
 	tolerations := []corev1.Toleration{{Key: "node-role.kubernetes.io/control-plane", Effect: corev1.TaintEffectNoSchedule}}
-	r, owner, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
+	r, owner, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
 		Tolerations:  &tolerations,
 		NodeAffinity: excludeNodePoolAffinity("host-sensor"),
 	})
@@ -452,7 +428,7 @@ func TestCleanup_UsesSchedulingOfExistingDaemonSet(t *testing.T) {
 
 	// The spec no longer matches where the sensor ran, for example because it changed in the same update that
 	// disabled the node sensor.
-	cfg := baseConfig(cleanupTestNamespace, owner)
+	cfg := baseConfig(testNamespace, owner)
 	cfg.Status = &owner.Status
 	deleting := New(r, cfg)
 
@@ -484,7 +460,7 @@ func excludeNodePoolAffinity(pool string) corev1.NodeAffinity {
 }
 
 func TestCleanup_NoSensorDaemonSetSkipsNodeCleanup(t *testing.T) {
-	r, _, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
+	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
 
 	result, err := n.Cleanup(context.Background())
 	if err != nil {
@@ -500,8 +476,8 @@ func TestCleanup_NoSensorDaemonSetSkipsNodeCleanup(t *testing.T) {
 
 func TestCleanup_KeepsDaemonSetNotControlledByOwner(t *testing.T) {
 	ctx := context.Background()
-	r, _, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
-	if err := r.Create(ctx, &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "falcon-sensor", Namespace: cleanupTestNamespace}}); err != nil {
+	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
+	if err := r.Create(ctx, &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "falcon-sensor", Namespace: testNamespace}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -518,7 +494,7 @@ func TestCleanup_KeepsDaemonSetNotControlledByOwner(t *testing.T) {
 
 func TestCleanupDaemonSet_MatchesSensorSchedulingAndPullSecrets(t *testing.T) {
 	tolerations := []corev1.Toleration{{Key: "node-role.kubernetes.io/control-plane", Effect: corev1.TaintEffectNoSchedule}}
-	_, _, n := newCleanupTestSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
+	_, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
 		Tolerations:  &tolerations,
 		NodeAffinity: excludeNodePoolAffinity("host-sensor"),
 	})
