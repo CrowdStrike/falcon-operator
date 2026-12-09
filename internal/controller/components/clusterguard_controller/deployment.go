@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strconv"
 
 	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
@@ -564,6 +565,14 @@ func (a *ClusterGuardController) reconcileDeployment(ctx context.Context) error 
 						"container", container.Name,
 						"old", existingContainer.ImagePullPolicy, "new", container.ImagePullPolicy)
 					existingContainer.ImagePullPolicy = container.ImagePullPolicy
+					updated = true
+				}
+
+				if !slices.Equal(container.Args, existingContainer.Args) {
+					a.r.GetLog().V(1).Info("Updating FalconClusterGuard Deployment: container args changed",
+						"container", container.Name,
+						"old", existingContainer.Args, "new", container.Args)
+					existingContainer.Args = container.Args
 					updated = true
 				}
 

@@ -93,8 +93,10 @@ var _ = Describe("FalconDeployment FalconNodeSensor deletion", func() {
 		})
 		reconciler = &FalconDeploymentReconciler{Client: c, Reader: c, Scheme: k8sClient.Scheme()}
 
+		// Other specs leave a FalconNodeSensor with the same cluster-scoped name behind.
 		for _, obj := range []client.Object{
 			&falconv1alpha1.FalconAdmission{},
+			&falconv1alpha1.FalconNodeSensor{},
 			&falconv1alpha1.FalconImageAnalyzer{},
 			&falconv1alpha1.FalconContainer{},
 		} {
