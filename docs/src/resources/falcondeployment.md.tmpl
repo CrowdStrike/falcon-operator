@@ -312,16 +312,16 @@ A migration script is provided that accepts any mix of Falcon CRD manifests — 
 
 ```sh
 # Migrate an existing FalconDeployment
-hack/.venv/bin/python3 hack/migration/migrate_to_clusterguard.py your-fd.yaml -o migrated.yaml
+scripts/.venv/bin/python3 scripts/migration/migrate_to_clusterguard.py your-fd.yaml -o migrated.yaml
 
 # Assemble individual CRs into a FalconDeployment with FCG migration
-hack/.venv/bin/python3 hack/migration/migrate_to_clusterguard.py node-sensor.yaml admission.yaml -o fd.yaml
+scripts/.venv/bin/python3 scripts/migration/migrate_to_clusterguard.py node-sensor.yaml admission.yaml -o fd.yaml
 
 # Mix: FalconDeployment takes precedence, standalone CRs fill gaps
-hack/.venv/bin/python3 hack/migration/migrate_to_clusterguard.py fd.yaml container.yaml -o migrated.yaml
+scripts/.venv/bin/python3 scripts/migration/migrate_to_clusterguard.py fd.yaml container.yaml -o migrated.yaml
 
 # Override the FCG image and pull policy
-hack/.venv/bin/python3 hack/migration/migrate_to_clusterguard.py fd.yaml \
+scripts/.venv/bin/python3 scripts/migration/migrate_to_clusterguard.py fd.yaml \
   --fcg-image-override my-registry/falcon-clusterguard:1.0 \
   --fcg-image-pull-policy Always \
   -o migrated.yaml
@@ -342,8 +342,8 @@ When a FalconDeployment and standalone CRs are provided together, the FalconDepl
 The script requires a Python virtual environment with `ruamel.yaml`. Create one if it does not exist:
 
 ```sh
-python3 -m venv hack/.venv
-hack/.venv/bin/pip install ruamel.yaml
+python3 -m venv scripts/.venv
+scripts/.venv/bin/pip install ruamel.yaml
 ```
 
 ### What the migration does

@@ -136,13 +136,13 @@ Field mapping notes:
        set its own registry (it was their base registry). spec.registry is kept for the container sensor.
 
 Usage:
-  python3 hack/migration/migrate_to_clusterguard.py node-sensor.yaml admission.yaml -o falcon-deployment.yaml
-  python3 hack/migration/migrate_to_clusterguard.py falcon-deployment.yaml -o migrated.yaml
-  python3 hack/migration/migrate_to_clusterguard.py fd.yaml node.yaml container.yaml -o migrated.yaml
-  python3 hack/migration/migrate_to_clusterguard.py fd.yaml --fcg-image-override my-registry/fcg:1.0 -o out.yaml
-  python3 hack/migration/migrate_to_clusterguard.py fd.yaml --fcg-image-pull-policy Always -o out.yaml
-  python3 hack/migration/migrate_to_clusterguard.py --interactive
-  python3 hack/migration/migrate_to_clusterguard.py -i
+  python3 scripts/migration/migrate_to_clusterguard.py node-sensor.yaml admission.yaml -o falcon-deployment.yaml
+  python3 scripts/migration/migrate_to_clusterguard.py falcon-deployment.yaml -o migrated.yaml
+  python3 scripts/migration/migrate_to_clusterguard.py fd.yaml node.yaml container.yaml -o migrated.yaml
+  python3 scripts/migration/migrate_to_clusterguard.py fd.yaml --fcg-image-override my-registry/fcg:1.0 -o out.yaml
+  python3 scripts/migration/migrate_to_clusterguard.py fd.yaml --fcg-image-pull-policy Always -o out.yaml
+  python3 scripts/migration/migrate_to_clusterguard.py --interactive
+  python3 scripts/migration/migrate_to_clusterguard.py -i
 """
 
 from __future__ import annotations

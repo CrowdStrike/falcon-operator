@@ -1,6 +1,6 @@
 package v1alpha1_test
 
-// The tests in this file guard hack/migration/migrate_to_clusterguard.py, which migrates
+// The tests in this file guard scripts/migration/migrate_to_clusterguard.py, which migrates
 // FalconDeployment, FalconNodeSensor, FalconAdmission and FalconImageAnalyzer manifests to
 // FalconClusterGuard.
 //
@@ -21,7 +21,7 @@ import (
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 )
 
-const migrationScript = "hack/migration/migrate_to_clusterguard.py"
+const migrationScript = "scripts/migration/migrate_to_clusterguard.py"
 
 func jsonFieldNames(t reflect.Type) []string {
 	var names []string
