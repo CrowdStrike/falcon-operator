@@ -78,7 +78,7 @@ spec:
 | version                   | (optional) Enforce particular Falcon Cluster Guard version to be installed (example: "7.33", "7.33.0", "7.33.0-1409")                                                                          |
 | imagePullPolicy           | (optional) Override the default image pull policy of IfNotPresent                                                                                                                               |
 | imagePullSecrets          | (optional) List of references to secrets to use for pulling the image                                                                                                                           |
-| registry.type                       | Specifies the source registry for the Falcon Cluster Guard image. Use `crowdstrike` to have the operator create an image pull secret for the CrowdStrike registry and, when `image` is not set and Falcon API credentials are configured, discover the image (default). Use `private` when the image is hosted in a private registry and image pull credentials are managed separately via `imagePullSecrets`. |
+| registry.type                       | Specifies the source registry for the Falcon Cluster Guard image. Use `crowdstrike` to have the operator create an image pull secret for the CrowdStrike registry and, when `image` is not set and Falcon API credentials are configured, discover the image (default). `crowdstrike` requires Falcon API credentials. Use `private` when the image is hosted in a private registry and image pull credentials are managed separately via `imagePullSecrets`. |
 | certManager.enabled                | (optional) Have cert-manager issue the Falcon Cluster Guard certificates instead of the operator. cert-manager must be installed before the operator starts. Default is `false`. See [Using cert-manager](#using-cert-manager). |
 | certManager.issuerRef.name          | The cert-manager Issuer or ClusterIssuer that issues the admission webhook and Image Analyzer certificates. Required when `certManager.enabled` is `true`. |
 | certManager.issuerRef.kind          | (optional) `Issuer` or `ClusterIssuer`. An `Issuer` must be in the install namespace. Default is `Issuer`. |
@@ -288,7 +288,9 @@ spec:
 | falcon.trace              | (optional) Set sensor trace level (none, err, warn, info, debug).                                                                                                                                                            |
 
 > [!IMPORTANT]
-> All arguments are optional, but successful deployment requires either **client_id and client_secret or the Falcon cid and image**. When deploying using the CrowdStrike Falcon API, the container image and CID will be fetched from CrowdStrike Falcon API. While in the latter case, the CID and image location is explicitly specified by the user.
+> A deployment requires one of the following:
+> - **Falcon API credentials** (`client_id` and `client_secret`, or a [Falcon Secret](#falcon-secret-settings) with them). The CID is fetched from the Falcon API, and with the default `registry.type: crowdstrike` the image is discovered and pulled from the CrowdStrike registry.
+> - **`falcon.cid`, `image`, and `registry.type: private`** when Falcon API credentials are not available. The default `registry.type: crowdstrike` requires Falcon API credentials.
 
 #### Falcon Secret Settings
 | Spec                    | Description                                                                                    |
@@ -330,7 +332,7 @@ Falcon Cluster Guard image is pulled directly from the CrowdStrike Falcon regist
 
 #### (Option 1) Use CrowdStrike registry directly
 
-The operator creates an image pull secret to authenticate with the CrowdStrike registry on your behalf. Use this when Falcon API credentials are provided.
+The operator creates an image pull secret to authenticate with the CrowdStrike registry on your behalf. This is the default and requires Falcon API credentials.
 
 ```yaml
 registry:
