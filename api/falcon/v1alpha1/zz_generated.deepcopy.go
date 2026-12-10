@@ -794,11 +794,6 @@ func (in *FalconClusterGuardCertManager) DeepCopy() *FalconClusterGuardCertManag
 func (in *FalconClusterGuardController) DeepCopyInto(out *FalconClusterGuardController) {
 	*out = *in
 	in.ServiceAccount.DeepCopyInto(&out.ServiceAccount)
-	if in.Port != nil {
-		in, out := &in.Port, &out.Port
-		*out = new(int32)
-		**out = **in
-	}
 	if in.ContainerPort != nil {
 		in, out := &in.ContainerPort, &out.ContainerPort
 		*out = new(int32)

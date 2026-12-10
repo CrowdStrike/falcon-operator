@@ -1594,14 +1594,6 @@ spec:
                               AWS IAM Role or GCP Workload Identity.
                             type: object
                         type: object
-                      servicePort:
-                        default: 443
-                        description: Port on which the Falcon Cluster Guard Controller
-                          service will listen for requests from the cluster.
-                        format: int32
-                        maximum: 65535
-                        minimum: 0
-                        type: integer
                       snapshotsEnabled:
                         default: true
                         description: Determines if snapshots of Kubernetes resources

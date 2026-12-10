@@ -21,11 +21,6 @@ func (a *ClusterGuardController) webhookService() *corev1.Service {
 	// app label differs from the selector, which matches the clusterguard controller pods.
 	labels := a.serviceLabels(pkgcommon.FalconAdmissionServiceApp)
 
-	port := int32(443)
-	if a.cfg.ClusterGuardControllerConfig.Port != nil {
-		port = *a.cfg.ClusterGuardControllerConfig.Port
-	}
-
 	return assets.ServiceWithCustomLabels(
 		pkgcommon.ClusterGuardControllerWebhookServiceName,
 		a.cfg.InstallNamespace,
@@ -35,7 +30,7 @@ func (a *ClusterGuardController) webhookService() *corev1.Service {
 		// the operator should match it before release.
 		pkgcommon.FalconServiceHTTPSName,
 		"webhook-port",
-		port,
+		pkgcommon.FalconServiceHTTPSPort,
 	)
 }
 

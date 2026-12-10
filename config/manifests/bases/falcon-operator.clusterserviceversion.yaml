@@ -456,12 +456,6 @@ spec:
           or base64 encoded string
         displayName: Registry CA Certificate Bundle; optionally (double) base64 encoded
         path: registry.tls.caCertificate
-      - description: Port on which the Falcon Cluster Guard Controller service will
-          listen for requests from the cluster.
-        displayName: Falcon Cluster Guard Controller Service Port
-        path: controller.servicePort
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:number
       - description: Disable the Falcon Sensor's use of a proxy.
         displayName: Disable Falcon Proxy
         path: falcon.apd
@@ -1558,12 +1552,6 @@ spec:
         path: falconAdmission.registry.tls.caCertificateConfigMap
         x-descriptors:
         - urn:alm:descriptor:com.tectonic.ui:selector:core:v1:ConfigMap
-      - description: Port on which the Falcon Cluster Guard Controller service will
-          listen for requests from the cluster.
-        displayName: Falcon Cluster Guard Controller Service Port
-        path: falconClusterGuard.controller.servicePort
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:number
       - description: Disable the Falcon Sensor's use of a proxy.
         displayName: Disable Falcon Proxy
         path: falconClusterGuard.falcon.apd

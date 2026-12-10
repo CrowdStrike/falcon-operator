@@ -71,7 +71,7 @@ Field mapping notes:
     resourcequota.pods          -> falconClusterGuard.controller.resourceQuotaPods (string -> int; warning if not an integer)
     clusterName                 -> falconClusterGuard.controller.clusterName (if present on FalconAdmission CR spec)
     admissionConfig.serviceAccount         -> falconClusterGuard.controller.serviceAccount
-    admissionConfig.servicePort            -> falconClusterGuard.controller.servicePort
+    admissionConfig.servicePort            -> (no equivalent, skipped; warning unless 443 — the controller Service always listens on 443)
     admissionConfig.containerPort          -> falconClusterGuard.controller.containerPort
     admissionConfig.tls                    -> falconClusterGuard.controller.tls
     admissionConfig.failurePolicy          -> falconClusterGuard.controller.failurePolicy
@@ -487,7 +487,6 @@ def migrate_admission(admission: CommentedMap, fcg: CommentedMap, warnings: list
     # These admissionConfig fields stay in admissionConfig.
     for field in (
         "serviceAccount",
-        "servicePort",
         "containerPort",
         "tls",
         "failurePolicy",
@@ -507,6 +506,13 @@ def migrate_admission(admission: CommentedMap, fcg: CommentedMap, warnings: list
         "resourcesWatcher",
     ):
         _copy(ac_src, field, ac_dst)
+
+    service_port = ac_src.get("servicePort")
+    if service_port is not None and str(service_port) != "443":
+        warnings.append(
+            f"falconAdmission.admissionConfig.servicePort {str(service_port)!r} has no equivalent in "
+            "FalconClusterGuard and was skipped (the Cluster Guard Controller Service always listens on 443)"
+        )
 
     # FalconAdmission turns off every watcher feature when the watcher container is not deployed.
     # FalconClusterGuard always deploys the container, so turn the features off explicitly instead.

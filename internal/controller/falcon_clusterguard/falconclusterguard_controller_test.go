@@ -266,8 +266,8 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(errors.IsInvalid(err)).To(BeTrue(), err.Error())
 			},
-			Entry("string servicePort", "format-string-port",
-				map[string]interface{}{"controller": map[string]interface{}{"servicePort": "443"}}),
+			Entry("string containerPort", "format-string-port",
+				map[string]interface{}{"controller": map[string]interface{}{"containerPort": "4443"}}),
 			Entry("string replicas", "format-string-replicas",
 				map[string]interface{}{"controller": map[string]interface{}{"replicas": "2"}}),
 			Entry("string tls validity", "format-string-validity",

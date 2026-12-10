@@ -468,7 +468,6 @@ func (cr crConfig) validateDefaultValues() {
 		validateField(".spec.registry.type", "crowdstrike", "spec.registry.type")
 		validateField(".spec.imagePullPolicy", "IfNotPresent", "spec.imagePullPolicy")
 		// controller defaults
-		validateField(".spec.controller.servicePort", "443", "spec.controller.servicePort")
 		validateField(".spec.controller.containerPort", "4443", "spec.controller.containerPort")
 		validateField(".spec.controller.failurePolicy", "Ignore", "spec.controller.failurePolicy")
 		validateField(".spec.controller.imagePullPolicy", "Always", "spec.controller.imagePullPolicy")

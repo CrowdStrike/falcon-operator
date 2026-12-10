@@ -148,10 +148,7 @@ func (a *ClusterGuardController) ValidatingWebhook(caBundle []byte) *arv1.Valida
 // it is called by URL at the custom domain; otherwise through the webhook Service.
 func (a *ClusterGuardController) webhookClientConfig(caBundle []byte) arv1.WebhookClientConfig {
 	path := "/validate"
-	port := int32(443)
-	if a.cfg.ClusterGuardControllerConfig.Port != nil {
-		port = *a.cfg.ClusterGuardControllerConfig.Port
-	}
+	port := int32(pkgcommon.FalconServiceHTTPSPort)
 	if a.cfg.ClusterGuardControllerConfig.DomainName != "" {
 		url := fmt.Sprintf("https://%s:%d%s", a.webhookHost(), port, path)
 		return arv1.WebhookClientConfig{CABundle: caBundle, URL: &url}

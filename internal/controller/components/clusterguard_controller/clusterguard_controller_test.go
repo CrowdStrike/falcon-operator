@@ -177,12 +177,10 @@ func TestClusterGuardValidatingWebhookReturnsWebhook(t *testing.T) {
 
 func TestClusterGuardValidatingWebhookClientConfig(t *testing.T) {
 	namespace := "falcon-clusterguard"
-	port := int32(8443)
 
 	t.Run("service", func(t *testing.T) {
 		a := New(nil, Config{
-			BaseConfig:                   components.BaseConfig{InstallNamespace: namespace},
-			ClusterGuardControllerConfig: falconv1alpha1.FalconClusterGuardController{Port: &port},
+			BaseConfig: components.BaseConfig{InstallNamespace: namespace},
 		})
 		for _, w := range a.ValidatingWebhook(nil).Webhooks {
 			svc := w.ClientConfig.Service
@@ -190,7 +188,7 @@ func TestClusterGuardValidatingWebhookClientConfig(t *testing.T) {
 				t.Fatalf("%s: expected a Service reference and no URL, got %+v", w.Name, w.ClientConfig)
 			}
 			if svc.Name != common.ClusterGuardControllerWebhookServiceName || svc.Namespace != namespace ||
-				*svc.Path != "/validate" || *svc.Port != port {
+				*svc.Path != "/validate" || svc.Port == nil || *svc.Port != common.FalconServiceHTTPSPort {
 				t.Errorf("%s: unexpected Service reference %+v", w.Name, svc)
 			}
 		}
@@ -200,11 +198,10 @@ func TestClusterGuardValidatingWebhookClientConfig(t *testing.T) {
 		a := New(nil, Config{
 			BaseConfig: components.BaseConfig{InstallNamespace: namespace},
 			ClusterGuardControllerConfig: falconv1alpha1.FalconClusterGuardController{
-				Port:       &port,
 				DomainName: "testing.io",
 			},
 		})
-		want := "https://webhook.falcon-clusterguard.svc.testing.io:8443/validate"
+		want := "https://webhook.falcon-clusterguard.svc.testing.io:443/validate"
 		for _, w := range a.ValidatingWebhook(nil).Webhooks {
 			if w.ClientConfig.Service != nil || w.ClientConfig.URL == nil || *w.ClientConfig.URL != want {
 				t.Errorf("%s: expected URL %q and no Service reference, got %+v", w.Name, want, w.ClientConfig)

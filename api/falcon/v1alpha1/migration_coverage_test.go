@@ -298,7 +298,6 @@ func TestMigrationScriptFieldCoverage(t *testing.T) {
 				"resourcesClientNoWebhook",
 				"resourcesWatcher",
 				"serviceAccount",
-				"servicePort",
 				"snapshotsEnabled",
 				"snapshotsInterval",
 				"tls",
@@ -458,7 +457,7 @@ func TestMigrationScriptVerbatimCopies(t *testing.T) {
 			src:  reflect.TypeFor[falconv1alpha1.FalconAdmissionConfigSpec](),
 			dst:  reflect.TypeFor[falconv1alpha1.FalconClusterGuardController](),
 			fields: []string{
-				"serviceAccount", "servicePort", "containerPort", "tls", "failurePolicy", "disabledNamespaces",
+				"serviceAccount", "containerPort", "tls", "failurePolicy", "disabledNamespaces",
 				"watcherEnabled", "snapshotsEnabled", "snapshotsInterval", "admissionControlEnabled",
 				"configMapWatcherEnabled", "replicas", "nodeAffinity", "tolerations", "updateStrategy",
 				"resources", "resourcesClient", "resourcesClientNoWebhook", "resourcesWatcher",

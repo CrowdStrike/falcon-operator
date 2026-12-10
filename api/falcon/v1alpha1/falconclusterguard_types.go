@@ -178,13 +178,6 @@ type FalconClusterGuardController struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Service Account Configuration",order=7
 	ServiceAccount FalconClusterGuardControllerServiceAccount `json:"serviceAccount,omitempty"`
 
-	// Port on which the Falcon Cluster Guard Controller service will listen for requests from the cluster.
-	// +kubebuilder:default:=443
-	// +kubebuilder:validation:Minimum:=0
-	// +kubebuilder:validation:Maximum:=65535
-	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Cluster Guard Controller Service Port",order=3,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:number"}
-	Port *int32 `json:"servicePort,omitempty"`
-
 	// Port on which the Falcon Cluster Guard Controller container will listen for requests.
 	// +kubebuilder:default:=4443
 	// +kubebuilder:validation:Minimum:=0

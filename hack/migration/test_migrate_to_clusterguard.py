@@ -839,13 +839,24 @@ def test_admission_config_service_account():
     assert "serviceAccount" in spec["falconClusterGuard"]["controller"]
 
 
-def test_admission_config_service_port():
-    spec, _ = run("""\
+def test_admission_config_service_port_skipped_with_warning():
+    spec, warnings = run("""\
   falconAdmission:
     admissionConfig:
       servicePort: 8443
 """)
-    assert spec["falconClusterGuard"]["controller"]["servicePort"] == 8443
+    assert "servicePort" not in spec["falconClusterGuard"].get("controller", {})
+    assert any("servicePort" in w and "no equivalent" in w for w in warnings)
+
+
+def test_admission_config_default_service_port_skipped_silently():
+    spec, warnings = run("""\
+  falconAdmission:
+    admissionConfig:
+      servicePort: 443
+""")
+    assert "servicePort" not in spec["falconClusterGuard"].get("controller", {})
+    assert not any("servicePort" in w for w in warnings)
 
 
 def test_admission_config_container_port():
@@ -2109,7 +2120,8 @@ def test_e2e_scenario1_crds_only():
     assert "falcon_api" not in fcg
     assert fcg["nodeSensor"]["backend"] == "bpf"
     assert fcg["controller"]["failurePolicy"] == "Ignore"
-    assert fcg["controller"]["servicePort"] == 8443
+    assert "servicePort" not in fcg["controller"]
+    assert any("servicePort" in w for w in warnings)
 
 
 def test_e2e_scenario2_fd_only():
