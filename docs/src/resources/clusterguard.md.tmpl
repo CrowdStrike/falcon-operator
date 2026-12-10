@@ -66,7 +66,7 @@ spec:
 |:-------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | falcon_api.client_id     | (optional) CrowdStrike API Client ID                                                                                                                                                                                                 |
 | falcon_api.client_secret | (optional) CrowdStrike API Client Secret                                                                                                                                                                                             |
-| falcon_api.cloud_region  | (optional) CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, eu-1, us-gov-1, us-gov-2);<br> Falcon API credentials or [Falcon Secret with credentials](#falcon-secret-settings) are required if `cloud_region: autodiscover`;<br> `autodiscover` cannot be used for us-gov-1 or us-gov-2 |
+| falcon_api.cloud_region  | (optional) CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, us-3, eu-1, us-gov-1, us-gov-2);<br> Falcon API credentials or [Falcon Secret with credentials](#falcon-secret-settings) are required if `cloud_region: autodiscover`;<br> `autodiscover` cannot be used for us-gov-1 or us-gov-2 |
 | falcon_api.cid           | (optional) CrowdStrike Falcon CID API override; Required for us-gov-2                                                                                                                                                                |
 | falcon_api.host_override | (optional) Hostname of the CrowdStrike API endpoint to use, for example `api.crowdstrike.com`. When set, `cloud_region` is not used to select the API endpoint                                                                     |
 
@@ -134,7 +134,7 @@ These settings are for internal CrowdStrike testing only.
 | controller.serviceAccount.annotations     | (optional) Configure annotations for the controller service account (e.g. for IAM role association)                                                                                                |
 | controller.containerPort                   | (optional) Configure the port the controller container listens on (1024-65535). Default is `4443`.                                                                                                 |
 | controller.watcherPort                     | (optional) Configure the port the falcon-watcher container listens on (1024-65535). Default is `4080`.                                                                                             |
-| controller.tls.validity                    | (optional) Configure the validity of the TLS certificate used by the controller. In cert-manager mode it sets the duration of the webhook Certificate.                                             |
+| controller.tls.validity                    | (optional) Validity of the controller's TLS certificate in days. Default is `3650`. In cert-manager mode it sets the duration of the webhook Certificate.                                             |
 | controller.tlsVersionMinimum               | (optional) Minimum TLS version accepted by the webhook server. Valid values: `TLS1.2`, `TLS1.3`. When unset the server default is used.                                                            |
 | controller.domainName                      | (optional) Custom DNS domain suffix for clusters where `<service>.<namespace>.svc` does not resolve (e.g. `testing.io` if `svc.testing.io` is required). When set, the admission webhook is called by URL at `webhook.<installNamespace>.svc.<domainName>` instead of through its Service, and that name is added to the webhook certificate. |
 | controller.resourceQuotaPods               | (optional) Maximum number of pods allowed with the `system-cluster-critical` priority class. Controls the ResourceQuota for the Cluster Guard Controller namespace. Default is `2`.             |
@@ -190,9 +190,6 @@ These settings are for internal CrowdStrike testing only.
 | nodeSensor.guardian.proxy.port              | (required when `nodeSensor.guardian.proxy.enabled` is `true`) Container port the guardian proxy listens on. Must be in range 40000–49512.                                                      |
 | nodeSensor.guardian.proxy.tlsSecretName     | (optional) Name of a Secret containing CA certificate(s) for upstream TLS verification. Mounted as `optional: true` — the pod starts even if the Secret does not exist. Default is `falcon-proxy-tls`. |
 | nodeSensor.dnsConfig                        | (optional) Additional DNS parameters appended to the node sensor pod spec (`podSpec.dnsConfig`). Useful for adding custom nameservers or search domains when `hostNetwork: true` forces `dnsPolicy: ClusterFirstWithHostNet`. |
-
-> [!IMPORTANT]
-> nodeSensor.tolerations will be appended to the existing tolerations for the daemonset. Removing tolerations from an existing daemonset requires a redeploy of the FalconClusterGuard manifest.
 
 #### Image Analyzer Configuration Settings
 The Image Analyzer runs in `installNamespace` and uses the top-level `image`, `version`, `registry`, `imagePullPolicy`, and `imagePullSecrets` settings shared by all Falcon Cluster Guard components.
@@ -440,12 +437,12 @@ To upgrade the sensor version, simply add and/or update the `version` field in t
 - Falcon Operator modifies the FalconClusterGuard CR based on what is happening in the cluster. You can list the CR, Operator Version, and Sensor version by running the following:
 
   ```sh
-  $ {{ .KubeCmd }} get falconclusterguard
-  NAME                    OPERATOR VERSION   FALCON SENSOR
-  falcon-clusterguard     0.8.0              7.33.0-1234.container.x86_64.Release.US-1
+  $ {{ .KubeCmd }} get falconclusterguard -o wide
+  NAME                  SENSOR                                      NODE SENSOR   CONTROLLER   STATUS             OPERATOR VERSION   AGE
+  falcon-clusterguard   7.33.0-1234.container.x86_64.Release.US-1   true                       InstallSucceeded   1.13.0             5m
   ```
 
-  You can get more insight by viewing the FalconClusterGuard CRD in full detail:
+  `CONTROLLER` is empty unless the Cluster Guard Controller is disabled. `OPERATOR VERSION` is shown only with `-o wide`. You can get more insight by viewing the FalconClusterGuard CRD in full detail:
 
   ```sh
   {{ .KubeCmd }} get falconclusterguard -o yaml
@@ -492,6 +489,7 @@ To upgrade the sensor version, simply add and/or update the `version` field in t
   While a FalconDeployment that manages the FalconClusterGuard still exists, it may revert changes made to the FalconClusterGuard. In that case, set either field under `spec.falconClusterGuard.nodeSensor` of the FalconDeployment instead.
 
   If the operator is not running, the deletion cannot finish until its finalizer is removed. Removing it skips node cleanup and leaves the cleanup DaemonSet, if any, to be garbage collected:
+  ```sh
   {{ .KubeCmd }} patch falconclusterguard <name> --type json -p '[{"op":"remove","path":"/metadata/finalizers"}]'
   ```
 
