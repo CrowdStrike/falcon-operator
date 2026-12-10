@@ -72,7 +72,7 @@ Field mapping notes:
     clusterName                 -> falconClusterGuard.controller.clusterName (if present on FalconAdmission CR spec)
     admissionConfig.serviceAccount         -> falconClusterGuard.controller.serviceAccount
     admissionConfig.servicePort            -> (no equivalent, skipped; warning unless 443 — the controller Service always listens on 443)
-    admissionConfig.containerPort          -> falconClusterGuard.controller.containerPort
+    admissionConfig.containerPort          -> falconClusterGuard.controller.containerPort (string -> int; warning and skipped below 1024)
     admissionConfig.tls                    -> falconClusterGuard.controller.tls
     admissionConfig.failurePolicy          -> falconClusterGuard.controller.failurePolicy
     admissionConfig.disabledNamespaces     -> falconClusterGuard.controller.disabledNamespaces
@@ -487,7 +487,6 @@ def migrate_admission(admission: CommentedMap, fcg: CommentedMap, warnings: list
     # These admissionConfig fields stay in admissionConfig.
     for field in (
         "serviceAccount",
-        "containerPort",
         "tls",
         "failurePolicy",
         "disabledNamespaces",
@@ -506,6 +505,21 @@ def migrate_admission(admission: CommentedMap, fcg: CommentedMap, warnings: list
         "resourcesWatcher",
     ):
         _copy(ac_src, field, ac_dst)
+
+    # FalconAdmission accepts a string port; FalconClusterGuard takes an integer of at least 1024.
+    container_port = ac_src.get("containerPort")
+    if container_port is not None:
+        try:
+            port = int(str(container_port))
+        except ValueError:
+            port = None
+        if port is None or port < 1024:
+            warnings.append(
+                f"falconAdmission.admissionConfig.containerPort {str(container_port)!r} is not an integer of at "
+                "least 1024 and was skipped (the default 4443 is used)"
+            )
+        else:
+            ac_dst["containerPort"] = port
 
     service_port = ac_src.get("servicePort")
     if service_port is not None and str(service_port) != "443":

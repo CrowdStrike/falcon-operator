@@ -1064,7 +1064,7 @@ spec:
                           container will listen for requests.
                         format: int32
                         maximum: 65535
-                        minimum: 0
+                        minimum: 1024
                         type: integer
                       disableClusterGuardController:
                         description: |-
@@ -1709,7 +1709,7 @@ spec:
                           container will listen for health probes.
                         format: int32
                         maximum: 65535
-                        minimum: 0
+                        minimum: 1024
                         type: integer
                     type: object
                   falcon:

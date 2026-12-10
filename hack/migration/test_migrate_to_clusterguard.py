@@ -868,6 +868,36 @@ def test_admission_config_container_port():
     assert spec["falconClusterGuard"]["controller"]["containerPort"] == 4443
 
 
+def test_admission_config_privileged_container_port_skipped_with_warning():
+    spec, warnings = run("""\
+  falconAdmission:
+    admissionConfig:
+      containerPort: 443
+""")
+    assert "containerPort" not in spec["falconClusterGuard"].get("controller", {})
+    assert any("containerPort" in w and "1024" in w for w in warnings)
+
+
+def test_admission_config_string_container_port():
+    spec, warnings = run("""\
+  falconAdmission:
+    admissionConfig:
+      containerPort: "5443"
+""")
+    assert spec["falconClusterGuard"]["controller"]["containerPort"] == 5443
+    assert not any("containerPort" in w for w in warnings)
+
+
+def test_admission_config_non_numeric_container_port_skipped_with_warning():
+    spec, warnings = run("""\
+  falconAdmission:
+    admissionConfig:
+      containerPort: webhook
+""")
+    assert "containerPort" not in spec["falconClusterGuard"].get("controller", {})
+    assert any("containerPort" in w for w in warnings)
+
+
 def test_admission_config_tls():
     spec, _ = run("""\
   falconAdmission:

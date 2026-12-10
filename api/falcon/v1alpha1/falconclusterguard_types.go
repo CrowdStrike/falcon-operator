@@ -180,14 +180,14 @@ type FalconClusterGuardController struct {
 
 	// Port on which the Falcon Cluster Guard Controller container will listen for requests.
 	// +kubebuilder:default:=4443
-	// +kubebuilder:validation:Minimum:=0
+	// +kubebuilder:validation:Minimum:=1024
 	// +kubebuilder:validation:Maximum:=65535
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Cluster Guard Controller Container Port",order=4,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:number"}
 	ContainerPort *int32 `json:"containerPort,omitempty"`
 
 	// Port on which the Falcon Cluster Guard Watcher container will listen for health probes.
 	// +kubebuilder:default:=4080
-	// +kubebuilder:validation:Minimum:=0
+	// +kubebuilder:validation:Minimum:=1024
 	// +kubebuilder:validation:Maximum:=65535
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Cluster Guard Watcher HTTP Port",order=5,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:number"}
 	WatcherPort *int32 `json:"watcherPort,omitempty"`

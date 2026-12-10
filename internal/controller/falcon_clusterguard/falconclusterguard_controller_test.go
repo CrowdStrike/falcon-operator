@@ -216,6 +216,37 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 		)
 	})
 
+	Context("When validating the controller ports", func() {
+		ctx := context.Background()
+
+		newClusterGuard := func(name string, containerPort, watcherPort *int32) *falconv1alpha1.FalconClusterGuard {
+			resource := &falconv1alpha1.FalconClusterGuard{
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+			}
+			resource.Spec.ClusterGuardControllerConfig.ContainerPort = containerPort
+			resource.Spec.ClusterGuardControllerConfig.WatcherPort = watcherPort
+			return resource
+		}
+
+		DescribeTable("should reject privileged ports",
+			func(name string, containerPort, watcherPort *int32) {
+				err := k8sClient.Create(ctx, newClusterGuard(name, containerPort, watcherPort))
+				Expect(err).To(HaveOccurred())
+				Expect(errors.IsInvalid(err)).To(BeTrue(), err.Error())
+			},
+			Entry("containerPort 0", "port-container-zero", ptr.To(int32(0)), nil),
+			Entry("containerPort 1023", "port-container-1023", ptr.To(int32(1023)), nil),
+			Entry("watcherPort 0", "port-watcher-zero", nil, ptr.To(int32(0))),
+			Entry("watcherPort 1023", "port-watcher-1023", nil, ptr.To(int32(1023))),
+		)
+
+		It("should accept port 1024", func() {
+			resource := newClusterGuard("port-1024", ptr.To(int32(1024)), ptr.To(int32(1025)))
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+		})
+	})
+
 	Context("When validating the internal build stage", func() {
 		ctx := context.Background()
 
