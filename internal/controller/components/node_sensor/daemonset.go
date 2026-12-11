@@ -142,10 +142,6 @@ func (n *NodeSensor) daemonSet() (*appsv1.DaemonSet, error) {
 					{Name: "POD_NODE_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "spec.nodeName"}}},
 					{Name: "API_SERVICE_NAME", Value: apiServiceName},
 				},
-				VolumeMounts: []corev1.VolumeMount{
-					{Name: "cs-config", MountPath: pkgcommon.FalconConfigDir},
-					{Name: "falconstore", MountPath: pkgcommon.FalconStoreFile},
-				},
 			},
 		},
 		Containers: []corev1.Container{

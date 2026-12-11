@@ -353,14 +353,14 @@ func TestClusterGuardSensorDaemonSetVolumesAndMounts(t *testing.T) {
 			name:              "controller enabled",
 			controllerEnabled: true,
 			wantVolumes:       []string{"cs-config", "falconstore", "falcon-node-sensor-tls-certs", "falcon-api-ca", "clusterguard-state"},
-			wantInitMounts:    []string{"cs-config", "falconstore", "falcon-node-sensor-tls-certs", "falcon-api-ca"},
+			wantInitMounts:    []string{"falcon-node-sensor-tls-certs", "falcon-api-ca"},
 			wantMainMounts:    []string{"cs-config", "falconstore", "falcon-node-sensor-tls-certs", "falcon-api-ca", "clusterguard-state"},
 		},
 		{
 			name:              "controller disabled",
 			controllerEnabled: false,
 			wantVolumes:       []string{"cs-config", "falconstore"},
-			wantInitMounts:    []string{"cs-config", "falconstore"},
+			wantInitMounts:    nil,
 			wantMainMounts:    []string{"cs-config", "falconstore"},
 		},
 	}
