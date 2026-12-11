@@ -67,10 +67,22 @@ To run e2e testing, make sure that you are logged in to a running kubernetes clu
 make test-e2e
 ```
 
+By default, e2e runs only the FalconContainer and FalconClusterGuard tests, including the FalconDeployment tests that deploy FalconClusterGuard. To run every test, including FalconNodeSensor, FalconAdmission, and FalconImageAnalyzer, clear the label filter:
+
+```sh
+make test-e2e GINKGO_LABEL_FILTER=
+```
+
 To run e2e testing using OLM (Operator Lifecycle Manager) bundle installation:
 
 ```sh
 make test-e2e BUNDLE_IMG="your-registry/falcon-operator-bundle:version"
+```
+
+The e2e run stops after 90 minutes by default. To change the limit, set `E2E_TIMEOUT`:
+
+```sh
+make test-e2e E2E_TIMEOUT=2h
 ```
 
 To run integration tests, run the following command:

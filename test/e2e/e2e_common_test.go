@@ -18,6 +18,7 @@ import (
 	//nolint:golint
 	//nolint:revive
 	. "github.com/onsi/gomega"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/yaml"
 )
 
@@ -179,6 +180,10 @@ func (c crConfig) validateInitContainerReadOnlyRootFilesystem() {
 	ExpectWithOffset(1, string(output)).To(Equal("true"))
 }
 
+// nodeSensorMaxUnavailable speeds up FalconClusterGuard node sensor rollouts in e2e. The default of one pod at a
+// time makes every DaemonSet change take a minute or more on a multi-node cluster.
+const nodeSensorMaxUnavailable = "25%"
+
 // loadManifest reads a manifest file, unmarshals it into the provided object, and updates credentials
 func loadManifest(manifest string, obj any) error {
 	manifestPath := filepath.Join(projectDir, manifest)
@@ -189,6 +194,11 @@ func loadManifest(manifest string, obj any) error {
 
 	if err := yaml.Unmarshal(data, obj); err != nil {
 		return err
+	}
+
+	if fcg, ok := obj.(*falconv1alpha1.FalconClusterGuard); ok {
+		maxUnavailable := intstr.FromString(nodeSensorMaxUnavailable)
+		fcg.Spec.NodeSensor.DSUpdateStrategy.RollingUpdate.MaxUnavailable = &maxUnavailable
 	}
 
 	falconClientID, falconClientSecret := getCredentials()
@@ -212,6 +222,9 @@ func loadManifest(manifest string, obj any) error {
 	case *falconv1alpha1.FalconDeployment:
 		v.Spec.FalconAPI.ClientId = falconClientID
 		v.Spec.FalconAPI.ClientSecret = falconClientSecret
+	case *falconv1alpha1.FalconClusterGuard:
+		v.Spec.FalconAPI.ClientId = falconClientID
+		v.Spec.FalconAPI.ClientSecret = falconClientSecret
 	}
 
 	return nil
@@ -230,6 +243,109 @@ func applyManifest(obj any, namespace string) error {
 	cmd.Stdin = strings.NewReader(string(data))
 	_, err = utils.Run(cmd)
 	return err
+}
+
+// applyManifestFile reads a manifest file, injects Falcon API credentials into the
+// raw YAML map (avoiding Go struct round-trip which zeroes unset enum fields), and
+// applies it via kubectl. Use this instead of loadManifest+applyManifest when the
+// manifest contains enum fields that must not be serialized as empty strings.
+func applyManifestFile(manifest string) error {
+	manifestPath := filepath.Join(projectDir, manifest)
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return err
+	}
+
+	var raw map[string]any
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+
+	setFCGNodeSensorMaxUnavailable(raw)
+
+	falconClientID, falconClientSecret := getCredentials()
+	if falconClientID != "" && falconClientSecret != "" {
+		spec, _ := raw["spec"].(map[string]any)
+		if spec == nil {
+			spec = map[string]any{}
+			raw["spec"] = spec
+		}
+		falconAPI, _ := spec["falcon_api"].(map[string]any)
+		if falconAPI == nil {
+			falconAPI = map[string]any{}
+			spec["falcon_api"] = falconAPI
+		}
+		falconAPI["client_id"] = falconClientID
+		falconAPI["client_secret"] = falconClientSecret
+	}
+
+	out, err := yaml.Marshal(raw)
+	if err != nil {
+		return err
+	}
+
+	cmd := exec.Command("kubectl", "apply", "-f", "-")
+	cmd.Stdin = strings.NewReader(string(out))
+	_, err = utils.Run(cmd)
+	return err
+}
+
+// setFCGNodeSensorMaxUnavailable sets nodeSensorMaxUnavailable on a raw FalconClusterGuard manifest, or on a
+// FalconDeployment manifest that deploys FalconClusterGuard.
+func setFCGNodeSensorMaxUnavailable(raw map[string]any) {
+	spec, _ := raw["spec"].(map[string]any)
+	if spec == nil {
+		return
+	}
+	switch raw["kind"] {
+	case "FalconClusterGuard":
+	case "FalconDeployment":
+		if deploy, _ := spec["deployClusterGuard"].(bool); !deploy {
+			return
+		}
+		spec = nestedMap(spec, "falconClusterGuard")
+	default:
+		return
+	}
+	nestedMap(nestedMap(nestedMap(spec, "nodeSensor"), "updateStrategy"), "rollingUpdate")["maxUnavailable"] =
+		nodeSensorMaxUnavailable
+}
+
+// nestedMap returns m[key] as a map, creating it when missing.
+func nestedMap(m map[string]any, key string) map[string]any {
+	child, _ := m[key].(map[string]any)
+	if child == nil {
+		child = map[string]any{}
+		m[key] = child
+	}
+	return child
+}
+
+// applyFalconDeploymentWithFalconSecret creates the Falcon API credentials secret, applies the FalconDeployment
+// manifest, and points its falconSecret at the secret.
+func applyFalconDeploymentWithFalconSecret(manifest string) {
+	By("creating a k8s secret with Falcon API credentials")
+	falconClientID, falconClientSecret := getCredentials()
+	if falconClientID != "" && falconClientSecret != "" {
+		createNamespaceCmd := exec.Command("kubectl", "create", "ns", falconSecretNamespace)
+		_, err := utils.Run(createNamespaceCmd)
+		ExpectWithOffset(2, err).NotTo(HaveOccurred())
+		createSecretCmd := exec.Command("sh", "-c",
+			fmt.Sprintf("kubectl create secret generic %s -n %s --from-literal=falcon-client-id=\"$FALCON_CLIENT_ID\" --from-literal=falcon-client-secret=\"$FALCON_CLIENT_SECRET\"",
+				falconSecretName, falconSecretNamespace))
+		_, err = utils.Run(createSecretCmd)
+		ExpectWithOffset(2, err).NotTo(HaveOccurred())
+	}
+	err := applyManifestFile(manifest)
+	ExpectWithOffset(2, err).NotTo(HaveOccurred())
+	patchCmd := exec.Command("kubectl", "patch", "falcondeployment",
+		falconDeploymentConfig.metadataName,
+		"--type=merge",
+		"--patch", fmt.Sprintf(`{"spec":{"falconSecret":{"namespace":%q,"secretName":%q}}}`,
+			falconSecretNamespace, falconSecretName),
+	)
+	_, err = utils.Run(patchCmd)
+	ExpectWithOffset(2, err).NotTo(HaveOccurred())
 }
 
 // validateDefaultValues checks that CRD schema defaults are applied correctly
@@ -389,6 +505,30 @@ func (cr crConfig) validateDefaultValues() {
 		validateField(".spec.falconNodeSensor.falcon.apd", "false", "spec.falconNodeSensor.falcon.apd")
 		validateField(".spec.falconContainerSensor.falcon.trace", "none", "spec.falconContainerSensor.falcon.trace")
 		validateField(".spec.falconContainerSensor.falcon.apd", "false", "spec.falconContainerSensor.falcon.apd")
+
+	case "FalconClusterGuard":
+		validateField(".spec.installNamespace", "falcon-system", "spec.installNamespace")
+		validateField(".spec.registry.type", "crowdstrike", "spec.registry.type")
+		validateField(".spec.imagePullPolicy", "IfNotPresent", "spec.imagePullPolicy")
+		// controller defaults
+		validateField(".spec.controller.containerPort", "4443", "spec.controller.containerPort")
+		validateField(".spec.controller.failurePolicy", "Ignore", "spec.controller.failurePolicy")
+		validateField(".spec.controller.imagePullPolicy", "Always", "spec.controller.imagePullPolicy")
+		validateField(".spec.controller.watcherEnabled", "true", "spec.controller.watcherEnabled")
+		validateField(".spec.controller.snapshotsEnabled", "true", "spec.controller.snapshotsEnabled")
+		validateField(".spec.controller.admissionControlEnabled", "false", "spec.controller.admissionControlEnabled")
+		validateField(".spec.controller.configMapWatcherEnabled", "true", "spec.controller.configMapWatcherEnabled")
+		validateField(".spec.controller.snapshotsInterval", "22h", "spec.controller.snapshotsInterval")
+		validateField(".spec.controller.replicas", "2", "spec.controller.replicas")
+		validateField(".spec.controller.updateStrategy.rollingUpdate.maxUnavailable", "0", "spec.controller.updateStrategy.rollingUpdate.maxUnavailable")
+		validateField(".spec.controller.updateStrategy.rollingUpdate.maxSurge", "1", "spec.controller.updateStrategy.rollingUpdate.maxSurge")
+		// nodeSensor defaults (inherited from FalconNodeBaseConfig)
+		validateField(".spec.nodeSensor.backend", "bpf", "spec.nodeSensor.backend")
+		validateField(".spec.nodeSensor.terminationGracePeriod", "60", "spec.nodeSensor.terminationGracePeriod")
+		validateField(".spec.nodeSensor.disableCleanup", "false", "spec.nodeSensor.disableCleanup")
+		validateField(".spec.nodeSensor.updateStrategy.type", "RollingUpdate", "spec.nodeSensor.updateStrategy.type")
+		validateContains(".spec.nodeSensor.tolerations[*].key", "node-role.kubernetes.io/master", "spec.nodeSensor.tolerations[master]")
+		validateContains(".spec.nodeSensor.tolerations[*].key", "node-role.kubernetes.io/control-plane", "spec.nodeSensor.tolerations[control-plane]")
 	}
 
 	// Report all failures at once

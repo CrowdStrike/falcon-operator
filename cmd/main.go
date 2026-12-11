@@ -5,9 +5,11 @@ Copyright 2021 CrowdStrike
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/pprof"
 	"os"
@@ -27,7 +29,6 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
@@ -35,22 +36,20 @@ import (
 
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	imagev1 "github.com/openshift/api/image/v1"
-	arv1 "k8s.io/api/admissionregistration/v1"
-	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
-	schedulingv1 "k8s.io/api/scheduling/v1"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	admissioncontroller "github.com/crowdstrike/falcon-operator/internal/controller/admission"
+	commonctrl "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/internal/controller/common/sensorversion"
+	clusterguardcontroller "github.com/crowdstrike/falcon-operator/internal/controller/falcon_clusterguard"
 	containercontroller "github.com/crowdstrike/falcon-operator/internal/controller/falcon_container"
 	falcondeployment "github.com/crowdstrike/falcon-operator/internal/controller/falcon_deployment"
 	imageanalyzercontroller "github.com/crowdstrike/falcon-operator/internal/controller/falcon_image_analyzer"
 	nodecontroller "github.com/crowdstrike/falcon-operator/internal/controller/falcon_node"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
+	"github.com/crowdstrike/falcon-operator/pkg/webhookcert"
 	"github.com/crowdstrike/falcon-operator/version"
 	// +kubebuilder:scaffold:imports
 )
@@ -65,53 +64,13 @@ var (
 	scheme            = runtime.NewScheme()
 	setupLog          = ctrl.Log.WithName("setup")
 	environment       = "Kubernetes"
-	requiredCacheObjs = map[client.Object]cache.ByObject{
-		&falconv1alpha1.FalconAdmission{}:  {},
-		&falconv1alpha1.FalconNodeSensor{}: {},
-		&falconv1alpha1.FalconContainer{}:  {},
-		&falconv1alpha1.FalconDeployment{}: {},
-		&schedulingv1.PriorityClass{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconKernelSensor}),
-		},
-		&corev1.Service{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconProviderKey: common.FalconProviderValue}),
-		},
-		&corev1.ResourceQuota{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconAdmissionController}),
-		},
-		&appsv1.Deployment{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconProviderKey: common.FalconProviderValue}),
-		},
-		&corev1.ConfigMap{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconProviderKey: common.FalconProviderValue}),
-		},
-		&appsv1.DaemonSet{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconKernelSensor}),
-		},
-		&arv1.MutatingWebhookConfiguration{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconSidecarSensor}),
-		},
-		&arv1.ValidatingWebhookConfiguration{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconAdmissionController}),
-		},
-		&corev1.Namespace{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "namespace"}),
-		},
-		&corev1.Secret{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "secret"}),
-		},
-		&rbacv1.ClusterRoleBinding{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "clusterrolebinding"}),
-		},
-		&corev1.ServiceAccount{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "serviceaccount"}),
-		},
-	}
+	requiredCacheObjs = commonctrl.CacheObjects()
 )
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(imagev1.AddToScheme(scheme))
+	utilruntime.Must(certv1.AddToScheme(scheme))
 
 	utilruntime.Must(falconv1alpha1.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
@@ -132,6 +91,10 @@ func main() {
 	var leaseDuration time.Duration
 	var renewDeadline time.Duration
 	var openshiftFlag bool
+	var enableWebhooks bool
+	var webhookServiceName string
+	var webhookConfigName string
+	var webhookCertSecret string
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -150,6 +113,10 @@ func main() {
 	flag.DurationVar(&leaseDuration, "lease-duration", defaultLeaseDuration, "The duration that non-leader candidates will wait to force acquire leadership.")
 	flag.DurationVar(&renewDeadline, "renew-deadline", defaultRenewDeadline, "the duration that the acting controlplane will retry refreshing leadership before giving up.")
 	flag.BoolVar(&openshiftFlag, "openshift", false, "If set, the operator will run in OpenShift mode. If not set, OpenShift is auto-detected.")
+	flag.BoolVar(&enableWebhooks, "enable-webhooks", true, "Enable CRD validation webhooks. Set to false to skip cert generation and webhook registration (e.g. when cert infrastructure is unavailable or for rollback scenarios).")
+	flag.StringVar(&webhookServiceName, "webhook-service-name", "falcon-operator-webhook-service", "Name of the Service fronting the operator webhook server (after kustomize namePrefix is applied).")
+	flag.StringVar(&webhookConfigName, "webhook-config-name", "falcon-operator-validating-webhook-configuration", "Name of the ValidatingWebhookConfiguration managed by this operator.")
+	flag.StringVar(&webhookCertSecret, "webhook-cert-secret", webhookcert.CertSecretName, "Name of the Secret containing the webhook TLS certificate. Create this secret manually to provide a custom certificate.")
 
 	// Openshift does not support persisting command line arguments when deploying the operator.
 	// The ARGS env var must be used instead if operator deployment options are updated.
@@ -268,6 +235,18 @@ func main() {
 		// metricsServerOptions.KeyName = "tls.key"
 	}
 
+	certManager, err := isCertManagerInstalled(dc)
+	if err != nil {
+		setupLog.Error(err, "could not determine if cert-manager is installed")
+		os.Exit(1)
+	}
+	if certManager {
+		setupLog.Info("cert-manager installation found")
+		maps.Copy(requiredCacheObjs, commonctrl.CertManagerCacheObjects())
+	} else {
+		setupLog.Info("cert-manager installation not found")
+	}
+
 	options := ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsServerOptions,
@@ -287,15 +266,29 @@ func main() {
 		os.Exit(1)
 	}
 
-	certManager, err := isCertManagerInstalled(dc)
-	if err != nil {
-		setupLog.Error(err, "could not determine if cert-manager is installed")
-		os.Exit(1)
-	}
-	if certManager {
-		setupLog.Info("cert-manager installation found")
+	if enableWebhooks {
+		if webhookCertSecret != webhookcert.CertSecretName {
+			setupLog.Info("using custom webhook TLS secret", "secret", webhookCertSecret)
+		}
+		if err := webhookcert.ReconcileCert(
+			context.Background(),
+			ctrl.GetConfigOrDie(),
+			scheme,
+			setupLog,
+			webhookcert.OperatorNamespace(),
+			webhookConfigName,
+			webhookServiceName,
+			webhookcert.DefaultCertDir,
+			webhookCertSecret,
+			openShift,
+		); err != nil {
+			setupLog.Error(err, "webhook cert reconciliation failed; webhooks will be disabled for this session", "secret", webhookCertSecret)
+			enableWebhooks = false
+		} else {
+			setupLog.Info("webhook TLS cert reconciled successfully", "certDir", webhookcert.DefaultCertDir, "secret", webhookCertSecret)
+		}
 	} else {
-		setupLog.Info("cert-manager installation not found")
+		setupLog.Info("webhook registration disabled via --enable-webhooks=false; skipping cert reconciliation and webhook setup")
 	}
 
 	ctx := ctrl.SetupSignalHandler()
@@ -345,7 +338,24 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "FalconDeployment")
 		os.Exit(1)
 	}
+	if err = (&clusterguardcontroller.FalconClusterGuardReconciler{
+		Client:               mgr.GetClient(),
+		Reader:               mgr.GetAPIReader(),
+		RuntimeScheme:        mgr.GetScheme(),
+		OpenShift:            openShift,
+		CertManagerInstalled: certManager,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "FalconClusterGuard")
+		os.Exit(1)
+	}
 	// +kubebuilder:scaffold:builder
+
+	if enableWebhooks {
+		if err := (&falconv1alpha1.FalconClusterGuardValidator{}).SetupWebhookWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create webhook", "webhook", "FalconClusterGuard")
+			os.Exit(1)
+		}
+	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up health check")

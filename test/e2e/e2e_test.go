@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,6 +172,8 @@ var _ = Describe("falcon", Ordered, func() {
 			kind = kacConfig.kind
 		} else if slices.Contains(labels, "FalconContainer") {
 			kind = sidecarConfig.kind
+		} else if slices.Contains(labels, "FalconClusterGuard") {
+			kind = fcgConfig.kind
 		}
 
 		if kind != "" {
@@ -206,13 +209,18 @@ var _ = Describe("falcon", Ordered, func() {
 		cmd = exec.Command("kubectl", "delete", "falconimageanalyzer", "--all", "-A", "--timeout=60s", "--ignore-not-found=true")
 		_, _ = utils.Run(cmd)
 
+		By("deleting FalconClusterGuard instances")
+		cmd = exec.Command("kubectl", "delete", "falconclusterguard", "--all", "-A", "--timeout=60s", "--ignore-not-found=true")
+		_, _ = utils.Run(cmd)
+
 		// Clean up test-created namespaces
 		By("cleaning up test namespaces")
 		testNamespaces := []string{
-			nodeConfig.namespace,  // falcon-system
-			kacConfig.namespace,   // falcon-kac
-			iarConfig.namespace,   // falcon-iar
-			falconSecretNamespace, // falcon-secrets
+			nodeConfig.namespace,       // falcon-system, also FalconClusterGuard
+			kacConfig.namespace,        // falcon-kac
+			iarConfig.namespace,        // falcon-iar
+			fcgSidecarConfig.namespace, // falcon-container
+			falconSecretNamespace,      // falcon-secrets
 		}
 
 		for _, ns := range testNamespaces {
@@ -270,7 +278,7 @@ var _ = Describe("falcon", Ordered, func() {
 		}
 	})
 
-	Context("Falcon Operator", Label("FalconNodeSensor", "FalconAdmission", "FalconImageAnalyzer", "FalconContainer", "FalconDeployment", "ImageSelection"), func() {
+	Context("Falcon Operator", Label("FalconNodeSensor", "FalconAdmission", "FalconImageAnalyzer", "FalconContainer", "FalconDeployment", "FalconClusterGuard", "ImageSelection"), func() {
 		It("should run successfully", func() {
 
 			var err error
@@ -665,8 +673,8 @@ var _ = Describe("falcon", Ordered, func() {
 		})
 		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-container-sensor.yaml"
 		It("should deploy successfully", func() {
-			updateManifestApiCreds(manifest)
-			falconDeploymentConfig.manageCrdInstance(crApply, manifest)
+			err := applyManifestFile(manifest)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
 			kacConfig.validateRunningStatus(shouldBeRunning)
 			kacConfig.validateCrStatus()
 			kacConfig.validateOperatorEnvVars()
@@ -691,8 +699,8 @@ var _ = Describe("falcon", Ordered, func() {
 	Context("Falcon Deployment Controller with Node Sensor", Label("FalconDeployment"), func() {
 		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-node-sensor.yaml"
 		It("should deploy successfully", func() {
-			updateManifestApiCreds(manifest)
-			falconDeploymentConfig.manageCrdInstance(crApply, manifest)
+			err := applyManifestFile(manifest)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
 			kacConfig.validateRunningStatus(shouldBeRunning)
 			kacConfig.validateCrStatus()
 			kacConfig.validateOperatorEnvVars()
@@ -718,8 +726,7 @@ var _ = Describe("falcon", Ordered, func() {
 	Context("Falcon Deployment Controller with Node Sensor and Falcon Secret", Label("FalconDeployment"), func() {
 		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-node-sensor-with-falcon-secret.yaml"
 		It("should deploy successfully", func() {
-			addFalconSecretToManifest(manifest)
-			falconDeploymentConfig.manageCrdInstance(crApply, manifest)
+			applyFalconDeploymentWithFalconSecret(manifest)
 			kacConfig.validateRunningStatus(shouldBeRunning)
 			kacConfig.validateCrStatus()
 			kacConfig.validateOperatorEnvVars()
@@ -739,6 +746,83 @@ var _ = Describe("falcon", Ordered, func() {
 			nodeConfig.waitForNamespaceDeletion()
 			kacConfig.waitForNamespaceDeletion()
 			iarConfig.waitForNamespaceDeletion()
+			secretConfig.waitForNamespaceDeletion()
+		})
+	})
+
+	Context("Falcon Deployment Controller with Cluster Guard and Container Sensor", Label("FalconDeployment", "FalconClusterGuard"), func() {
+		BeforeEach(func() {
+			if isOpenShift() {
+				Skip("FalconDeployment with Container sensor is not supported on OpenShift - skipping")
+			}
+		})
+		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-cluster-guard-container-sensor.yaml"
+		// nodeSensor is disabled in the container-sensor manifest; skip the NodeSensorReady check.
+		fcgContainerConfig := crConfig{
+			kind:               fcgConfig.kind,
+			namespace:          fcgConfig.namespace,
+			metadataName:       fcgConfig.metadataName,
+			componentName:      fcgConfig.componentName,
+			nodeSensorDisabled: true,
+		}
+		It("should deploy successfully", func() {
+			err := applyManifestFile(manifest)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			fcgContainerConfig.validateRunningStatus(shouldBeRunning)
+			fcgContainerConfig.validateCrStatus()
+			fcgContainerConfig.validateOperatorEnvVars()
+			fcgIarConfig.validateRunningStatus(shouldBeRunning)
+			fcgSidecarConfig.validateRunningStatus(shouldBeRunning)
+			fcgSidecarConfig.validateCrStatus()
+			fcgSidecarConfig.validateOperatorEnvVars()
+		})
+		It("should cleanup successfully", func() {
+			falconDeploymentConfig.manageCrdInstance(crDelete, manifest)
+			fcgContainerConfig.validateRunningStatus(shouldBeTerminated)
+			fcgIarConfig.validateRunningStatus(shouldBeTerminated)
+			fcgSidecarConfig.validateRunningStatus(shouldBeTerminated)
+			fcgSidecarConfig.waitForNamespaceDeletion()
+			fcgContainerConfig.waitForNamespaceDeletion()
+		})
+	})
+
+	Context("Falcon Deployment Controller with Cluster Guard", Label("FalconDeployment", "FalconClusterGuard"), func() {
+		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-cluster-guard-node-sensor.yaml"
+		It("should deploy successfully", func() {
+			err := applyManifestFile(manifest)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			fcgConfig.validateRunningStatus(shouldBeRunning)
+			fcgConfig.validateCrStatus()
+			fcgConfig.validateOperatorEnvVars()
+			fcgNodeConfig.validateRunningStatus(shouldBeRunning)
+			fcgIarConfig.validateRunningStatus(shouldBeRunning)
+		})
+		It("should cleanup successfully", func() {
+			falconDeploymentConfig.manageCrdInstance(crDelete, manifest)
+			fcgConfig.validateRunningStatus(shouldBeTerminated)
+			fcgNodeConfig.validateRunningStatus(shouldBeTerminated)
+			fcgIarConfig.validateRunningStatus(shouldBeTerminated)
+			fcgConfig.waitForNamespaceDeletion()
+		})
+	})
+
+	Context("Falcon Deployment Controller with Cluster Guard and Falcon Secret", Label("FalconDeployment", "FalconClusterGuard"), func() {
+		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-cluster-guard-node-sensor-with-falcon-secret.yaml"
+		It("should deploy successfully", func() {
+			applyFalconDeploymentWithFalconSecret(manifest)
+			fcgConfig.validateRunningStatus(shouldBeRunning)
+			fcgConfig.validateCrStatus()
+			fcgConfig.validateOperatorEnvVars()
+			fcgNodeConfig.validateRunningStatus(shouldBeRunning)
+			fcgIarConfig.validateRunningStatus(shouldBeRunning)
+		})
+		It("should cleanup successfully", func() {
+			falconDeploymentConfig.manageCrdInstance(crDelete, manifest)
+			fcgConfig.validateRunningStatus(shouldBeTerminated)
+			fcgNodeConfig.validateRunningStatus(shouldBeTerminated)
+			fcgIarConfig.validateRunningStatus(shouldBeTerminated)
+			secretConfig.deleteNamespace()
+			fcgConfig.waitForNamespaceDeletion()
 			secretConfig.waitForNamespaceDeletion()
 		})
 	})
@@ -1659,4 +1743,772 @@ var _ = Describe("falcon", Ordered, func() {
 			validateOperatorLogError("missing falcon_api configuration")
 		})
 	})
+	Context("Falcon Cluster Guard", Label("FalconClusterGuard"), func() {
+		manifest := "./config/samples/falcon_v1alpha1_falconclusterguard.yaml"
+		It("should deploy successfully", func() {
+			By("loading and modifying the FalconClusterGuard manifest")
+			var fcg falconv1alpha1.FalconClusterGuard
+			err := loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("applying the modified manifest")
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			fcgConfig.validateRunningStatus(shouldBeRunning)
+			fcgConfig.validateCrStatus()
+			// fcgConfig.validateDefaultValues()
+		})
+	})
+
+	Context("Falcon Cluster Guard ClusterName", Label("FalconClusterGuard"), func() {
+		manifest := "./config/samples/falcon_v1alpha1_falconclusterguard.yaml"
+		It("should manage falcon-kac-meta configMap changes successfully", func() {
+			By("loading and modifying the FalconClusterGuard manifest with a custom clusterName")
+			var fcg falconv1alpha1.FalconClusterGuard
+			err := loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			clusterName := "test-cluster"
+			fcg.Spec.ClusterGuardControllerConfig.ClusterName = &clusterName
+
+			By("applying the modified manifest")
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("validating the cluster name in the falcon-kac-meta configMap has updated")
+			EventuallyWithOffset(1, func() error {
+				cmd := exec.Command("kubectl", "get", "configmap", "falcon-kac-meta",
+					"-n", fcgConfig.namespace, "-o", "jsonpath='{.data.ClusterName}'")
+				output, err := utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+				if !strings.Contains(string(output), "test-cluster") {
+					return fmt.Errorf("falcon-kac-meta configMap not updated: %s", output)
+				}
+				return nil
+			}, defaultTimeout, defaultPollPeriod).Should(Succeed())
+
+			fcgConfig.validateRunningStatus(shouldBeRunning)
+		})
+	})
+
+	Context("Falcon Cluster Guard Admission Tolerations", Label("FalconClusterGuard"), func() {
+		manifest := "./config/samples/falcon_v1alpha1_falconclusterguard.yaml"
+		It("should deploy with admission tolerations successfully", func() {
+			By("loading and modifying the FalconClusterGuard manifest")
+			var fcg falconv1alpha1.FalconClusterGuard
+			err := loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			fcg.Spec.ClusterGuardControllerConfig.Tolerations = []corev1.Toleration{
+				{
+					Key:      "node.kubernetes.io/memory-pressure",
+					Operator: corev1.TolerationOpExists,
+					Effect:   corev1.TaintEffectNoSchedule,
+				},
+			}
+
+			By("applying the modified manifest")
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			fcgConfig.validateRunningStatus(shouldBeRunning)
+			fcgConfig.validateCrStatus()
+
+			By("validating the deployment has the expected admission tolerations")
+			validateTolerationsInDeployment := func() error {
+				cmd := exec.Command("kubectl", "get", "deployment", "falcon-clusterguard-controller",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations[?(@.key=='node.kubernetes.io/memory-pressure')].effect}")
+				output, err := utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+				if !strings.Contains(string(output), "NoSchedule") {
+					return fmt.Errorf("expected toleration not found in deployment: %s", output)
+				}
+				return nil
+			}
+			EventuallyWithOffset(1, validateTolerationsInDeployment, defaultTimeout, defaultPollPeriod).Should(Succeed())
+		})
+
+		It("should preserve system-added admission tolerations", func() {
+			By("getting current tolerations")
+			cmd := exec.Command("kubectl", "get", "deployment", "falcon-clusterguard-controller",
+				"-n", fcgConfig.namespace,
+				"-o", "jsonpath={.spec.template.spec.tolerations}")
+			currentTolerations, err := utils.Run(cmd)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("loading and modifying the FalconClusterGuard manifest with additional admission tolerations")
+			var fcg falconv1alpha1.FalconClusterGuard
+			err = loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			fcg.Spec.ClusterGuardControllerConfig.Tolerations = []corev1.Toleration{
+				{
+					Key:      "node.kubernetes.io/memory-pressure",
+					Operator: corev1.TolerationOpExists,
+					Effect:   corev1.TaintEffectNoSchedule,
+				},
+				{
+					Key:      "custom-taint",
+					Operator: corev1.TolerationOpEqual,
+					Value:    "true",
+					Effect:   corev1.TaintEffectNoExecute,
+				},
+			}
+
+			By("applying the updated manifest")
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("validating both old and new admission tolerations are present")
+			validateBothTolerations := func() error {
+				cmd := exec.Command("kubectl", "get", "deployment", "falcon-clusterguard-controller",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations}")
+				updatedTolerations, err := utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+
+				tolerationsStr := string(updatedTolerations)
+				if !strings.Contains(tolerationsStr, "node.kubernetes.io/memory-pressure") {
+					return fmt.Errorf("previous toleration not preserved: %s", tolerationsStr)
+				}
+				if !strings.Contains(tolerationsStr, "custom-taint") {
+					return fmt.Errorf("new toleration not found: %s", tolerationsStr)
+				}
+
+				if len(currentTolerations) > 0 && len(updatedTolerations) < len(currentTolerations) {
+					return fmt.Errorf("tolerations count decreased unexpectedly")
+				}
+				return nil
+			}
+			EventuallyWithOffset(1, validateBothTolerations, defaultTimeout, defaultPollPeriod).Should(Succeed())
+
+			if reconcileLoopCheck {
+				By("validating no reconcile loop after admission toleration changes")
+				validateNoReconcileLoop(controllerPodName, namespace, fcgConfig.kind, reconcileLoopValidationDuration, 3)
+			}
+		})
+
+		It("should replace admission toleration when Key+Effect match but Value/Operator differ", func() {
+			By("loading and modifying the FalconClusterGuard manifest with initial admission toleration")
+			var fcg falconv1alpha1.FalconClusterGuard
+			err := loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			fcg.Spec.ClusterGuardControllerConfig.Tolerations = []corev1.Toleration{
+				{
+					Key:      "environment",
+					Operator: corev1.TolerationOpExists,
+					Effect:   corev1.TaintEffectNoSchedule,
+				},
+			}
+
+			By("applying the manifest with initial admission toleration")
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("validating initial toleration with Exists operator")
+			validateInitialToleration := func() error {
+				cmd := exec.Command("kubectl", "get", "deployment", "falcon-clusterguard-controller",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations[?(@.key=='environment')].operator}")
+				output, err := utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+				if !strings.Contains(string(output), "Exists") {
+					return fmt.Errorf("expected Exists operator not found: %s", output)
+				}
+				return nil
+			}
+			EventuallyWithOffset(1, validateInitialToleration, defaultTimeout, defaultPollPeriod).Should(Succeed())
+
+			By("updating admission toleration with same Key+Effect but different Operator and Value")
+			err = loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			fcg.Spec.ClusterGuardControllerConfig.Tolerations = []corev1.Toleration{
+				{
+					Key:      "environment",
+					Operator: corev1.TolerationOpEqual,
+					Value:    "production",
+					Effect:   corev1.TaintEffectNoSchedule,
+				},
+			}
+
+			By("applying the updated manifest")
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("validating admission toleration was replaced with new Value and Operator")
+			validateReplacedToleration := func() error {
+				cmd := exec.Command("kubectl", "get", "deployment", "falcon-clusterguard-controller",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations[?(@.key=='environment')].operator}")
+				output, err := utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+				if !strings.Contains(string(output), "Equal") {
+					return fmt.Errorf("expected Equal operator not found: %s", output)
+				}
+
+				cmd = exec.Command("kubectl", "get", "deployment", "falcon-clusterguard-controller",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations[?(@.key=='environment')].value}")
+				output, err = utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+				if !strings.Contains(string(output), "production") {
+					return fmt.Errorf("expected value 'production' not found: %s", output)
+				}
+
+				cmd = exec.Command("kubectl", "get", "deployment", "falcon-clusterguard-controller",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations[?(@.key=='environment')]}")
+				output, err = utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+				matches := strings.Count(string(output), `"key":"environment"`)
+				if matches > 1 {
+					return fmt.Errorf("found %d tolerations with key 'environment', expected 1: %s", matches, output)
+				}
+				return nil
+			}
+			EventuallyWithOffset(1, validateReplacedToleration, defaultTimeout, defaultPollPeriod).Should(Succeed())
+		})
+
+		It("should allow multiple admission tolerations with same Key but different Effect", func() {
+			By("loading and modifying the FalconClusterGuard manifest with multiple admission tolerations")
+			var fcg falconv1alpha1.FalconClusterGuard
+			err := loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			fcg.Spec.ClusterGuardControllerConfig.Tolerations = []corev1.Toleration{
+				{
+					Key:      "node-type",
+					Operator: corev1.TolerationOpExists,
+					Effect:   corev1.TaintEffectNoSchedule,
+				},
+				{
+					Key:      "node-type",
+					Operator: corev1.TolerationOpExists,
+					Effect:   corev1.TaintEffectNoExecute,
+				},
+			}
+
+			By("applying the manifest with multiple admission tolerations")
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("validating both admission tolerations with same Key but different Effect exist")
+			validateBothEffects := func() error {
+				cmd := exec.Command("kubectl", "get", "deployment", "falcon-clusterguard-controller",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations[?(@.key=='node-type')]}")
+				output, err := utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+
+				outputStr := string(output)
+				if !strings.Contains(outputStr, "NoSchedule") {
+					return fmt.Errorf("NoSchedule effect not found for key 'node-type': %s", outputStr)
+				}
+				if !strings.Contains(outputStr, "NoExecute") {
+					return fmt.Errorf("NoExecute effect not found for key 'node-type': %s", outputStr)
+				}
+
+				effectCount := strings.Count(outputStr, `"effect":`)
+				if effectCount != 2 {
+					return fmt.Errorf("expected 2 tolerations with key 'node-type', found %d: %s", effectCount, outputStr)
+				}
+				return nil
+			}
+			EventuallyWithOffset(1, validateBothEffects, defaultTimeout, defaultPollPeriod).Should(Succeed())
+		})
+	})
+
+	Context("Falcon Cluster Guard Node Sensor Tolerations", Label("FalconClusterGuard"), func() {
+		manifest := "./config/samples/falcon_v1alpha1_falconclusterguard.yaml"
+		It("should deploy with node sensor tolerations successfully", func() {
+			By("loading and modifying the FalconClusterGuard manifest")
+			var fcg falconv1alpha1.FalconClusterGuard
+			err := loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			tolerations := []corev1.Toleration{
+				{
+					Key:               "node.kubernetes.io/not-ready",
+					Operator:          corev1.TolerationOpExists,
+					Effect:            corev1.TaintEffectNoExecute,
+					TolerationSeconds: func(i int64) *int64 { return &i }(300),
+				},
+			}
+			fcg.Spec.NodeSensor.Tolerations = &tolerations
+
+			By("applying the modified manifest")
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			fcgConfig.validateRunningStatus(shouldBeRunning)
+			fcgConfig.validateCrStatus()
+
+			By("validating the daemonset has the expected node sensor tolerations")
+			validateTolerationsInDaemonSet := func() error {
+				cmd := exec.Command("kubectl", "get", "daemonset", "falcon-sensor",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations[?(@.key=='node.kubernetes.io/not-ready')].effect}")
+				output, err := utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+				if !strings.Contains(string(output), "NoExecute") {
+					return fmt.Errorf("expected toleration not found in daemonset: %s", output)
+				}
+				return nil
+			}
+			EventuallyWithOffset(1, validateTolerationsInDaemonSet, defaultTimeout, defaultPollPeriod).Should(Succeed())
+
+			if reconcileLoopCheck {
+				By("validating no reconcile loop after adding node sensor tolerations")
+				validateNoReconcileLoop(controllerPodName, namespace, fcgConfig.kind, reconcileLoopValidationDuration, reconcileLoopThreshold)
+			}
+		})
+
+		It("should replace node sensor toleration when Key+Effect match but Value/Operator differ", func() {
+			By("loading and modifying the FalconClusterGuard manifest with initial node sensor toleration")
+			var fcg falconv1alpha1.FalconClusterGuard
+			err := loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			initialTolerations := []corev1.Toleration{
+				{
+					Key:      "app",
+					Operator: corev1.TolerationOpExists,
+					Effect:   corev1.TaintEffectNoSchedule,
+				},
+			}
+			fcg.Spec.NodeSensor.Tolerations = &initialTolerations
+
+			By("applying the manifest with initial node sensor toleration")
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("validating initial node sensor toleration with Exists operator")
+			validateInitialToleration := func() error {
+				cmd := exec.Command("kubectl", "get", "daemonset", "falcon-sensor",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations[?(@.key=='app')].operator}")
+				output, err := utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+				if !strings.Contains(string(output), "Exists") {
+					return fmt.Errorf("expected Exists operator not found: %s", output)
+				}
+				return nil
+			}
+			EventuallyWithOffset(1, validateInitialToleration, defaultTimeout, defaultPollPeriod).Should(Succeed())
+
+			By("updating node sensor toleration with same Key+Effect but different Operator and Value")
+			err = loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			updatedTolerations := []corev1.Toleration{
+				{
+					Key:      "app",
+					Operator: corev1.TolerationOpEqual,
+					Value:    "falcon",
+					Effect:   corev1.TaintEffectNoSchedule,
+				},
+			}
+			fcg.Spec.NodeSensor.Tolerations = &updatedTolerations
+
+			By("applying the updated manifest")
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("validating node sensor toleration was replaced with new Value and Operator")
+			validateReplacedToleration := func() error {
+				cmd := exec.Command("kubectl", "get", "daemonset", "falcon-sensor",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations[?(@.key=='app')].operator}")
+				output, err := utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+				if !strings.Contains(string(output), "Equal") {
+					return fmt.Errorf("expected Equal operator not found: %s", output)
+				}
+
+				cmd = exec.Command("kubectl", "get", "daemonset", "falcon-sensor",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations[?(@.key=='app')].value}")
+				output, err = utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+				if !strings.Contains(string(output), "falcon") {
+					return fmt.Errorf("expected value 'falcon' not found: %s", output)
+				}
+
+				cmd = exec.Command("kubectl", "get", "daemonset", "falcon-sensor",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations[?(@.key=='app')]}")
+				output, err = utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+				matches := strings.Count(string(output), `"key":"app"`)
+				if matches > 1 {
+					return fmt.Errorf("found %d tolerations with key 'app', expected 1: %s", matches, output)
+				}
+				return nil
+			}
+			EventuallyWithOffset(1, validateReplacedToleration, defaultTimeout, defaultPollPeriod).Should(Succeed())
+		})
+
+		It("should allow multiple node sensor tolerations with same Key but different Effect", func() {
+			By("loading and modifying the FalconClusterGuard manifest with multiple node sensor tolerations")
+			var fcg falconv1alpha1.FalconClusterGuard
+			err := loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			tolerations := []corev1.Toleration{
+				{
+					Key:      "node-type",
+					Operator: corev1.TolerationOpExists,
+					Effect:   corev1.TaintEffectNoSchedule,
+				},
+				{
+					Key:      "node-type",
+					Operator: corev1.TolerationOpExists,
+					Effect:   corev1.TaintEffectNoExecute,
+				},
+			}
+			fcg.Spec.NodeSensor.Tolerations = &tolerations
+
+			By("applying the manifest with multiple node sensor tolerations")
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("validating both node sensor tolerations with same Key but different Effect exist")
+			validateBothEffects := func() error {
+				cmd := exec.Command("kubectl", "get", "daemonset", "falcon-sensor",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.spec.tolerations[?(@.key=='node-type')]}")
+				output, err := utils.Run(cmd)
+				ExpectWithOffset(2, err).NotTo(HaveOccurred())
+
+				outputStr := string(output)
+				if !strings.Contains(outputStr, "NoSchedule") {
+					return fmt.Errorf("NoSchedule effect not found for key 'node-type': %s", outputStr)
+				}
+				if !strings.Contains(outputStr, "NoExecute") {
+					return fmt.Errorf("NoExecute effect not found for key 'node-type': %s", outputStr)
+				}
+
+				effectCount := strings.Count(outputStr, `"effect":`)
+				if effectCount != 2 {
+					return fmt.Errorf("expected 2 tolerations with key 'node-type', found %d: %s", effectCount, outputStr)
+				}
+				return nil
+			}
+			EventuallyWithOffset(1, validateBothEffects, defaultTimeout, defaultPollPeriod).Should(Succeed())
+		})
+	})
+
+	Context("Falcon Cluster Guard DaemonSet Rerollout", Label("FalconClusterGuard"), func() {
+		manifest := "./config/samples/falcon_v1alpha1_falconclusterguard.yaml"
+
+		// dsGeneration fetches the current generation of the node sensor DaemonSet.
+		dsGeneration := func() (string, error) {
+			cmd := exec.Command("kubectl", "get", "daemonset", "falcon-sensor",
+				"-n", fcgConfig.namespace,
+				"-o", "jsonpath={.metadata.generation}")
+			out, err := utils.Run(cmd)
+			return strings.TrimSpace(string(out)), err
+		}
+
+		// Rolling the sensor pods node by node takes longer than defaultTimeout on a multi-node cluster.
+		const sensorRolloutTimeout = 10 * time.Minute
+
+		// applyFCG applies the sample FalconClusterGuard after mutate, or the unchanged sample when mutate is nil.
+		applyFCG := func(mutate func(*falconv1alpha1.FalconClusterGuard)) {
+			var fcg falconv1alpha1.FalconClusterGuard
+			ExpectWithOffset(1, loadManifest(manifest, &fcg)).To(Succeed())
+			if mutate != nil {
+				mutate(&fcg)
+			}
+			ExpectWithOffset(1, applyManifest(&fcg, fcgConfig.namespace)).To(Succeed())
+		}
+
+		// waitForFCGReconciled waits until the Success condition is True for the current FalconClusterGuard
+		// generation. The node sensor only reports ready once the DaemonSet rollout is complete, so this also waits for
+		// the rollout of any change in that generation.
+		waitForFCGReconciled := func() {
+			EventuallyWithOffset(1, func(g Gomega) {
+				out, err := utils.Run(exec.Command("kubectl", "get", "falconclusterguard", fcgConfig.metadataName, "-o",
+					`jsonpath={.metadata.generation} {.status.conditions[?(@.type=="Success")].observedGeneration} {.status.conditions[?(@.type=="Success")].status}`))
+				g.Expect(err).NotTo(HaveOccurred())
+				fields := strings.Fields(string(out))
+				g.Expect(fields).To(HaveLen(3), "unexpected FalconClusterGuard status: %s", out)
+				g.Expect(fields[1]).To(Equal(fields[0]), "Success condition is from an older generation")
+				g.Expect(fields[2]).To(Equal("True"))
+			}, sensorRolloutTimeout, defaultPollPeriod).Should(Succeed())
+		}
+
+		// sensorPods returns the controller-revision-hash of each node sensor pod, keyed by pod UID. It fails while a
+		// pod is terminating or a scheduled node has no pod, so a result always describes a settled rollout.
+		sensorPods := func() (map[string]string, error) {
+			out, err := utils.Run(exec.Command("kubectl", "get", "daemonset", "falcon-sensor", "-n", fcgConfig.namespace,
+				"-o", "jsonpath={.status.desiredNumberScheduled}"))
+			if err != nil {
+				return nil, err
+			}
+			desired := strings.TrimSpace(string(out))
+
+			out, err = utils.Run(exec.Command("kubectl", "get", "pods", "-n", fcgConfig.namespace, "-l", "app=falcon-sensor",
+				"-o", `jsonpath={range .items[*]}{.metadata.uid} {.metadata.labels['controller-revision-hash']} {.metadata.deletionTimestamp}{"\n"}{end}`))
+			if err != nil {
+				return nil, err
+			}
+			pods := map[string]string{}
+			for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+				fields := strings.Fields(line)
+				if len(fields) == 0 {
+					continue
+				}
+				if len(fields) != 2 {
+					return nil, fmt.Errorf("node sensor pod %s is terminating", fields[0])
+				}
+				pods[fields[0]] = fields[1]
+			}
+			if fmt.Sprint(len(pods)) != desired {
+				return nil, fmt.Errorf("found %d node sensor pods, want %s", len(pods), desired)
+			}
+			return pods, nil
+		}
+
+		settledSensorPods := func() map[string]string {
+			var pods map[string]string
+			EventuallyWithOffset(1, func() (err error) {
+				pods, err = sensorPods()
+				return err
+			}, sensorRolloutTimeout, defaultPollPeriod).Should(Succeed())
+			return pods
+		}
+
+		type rerollCase struct {
+			mutate func(*falconv1alpha1.FalconClusterGuard)
+			// jsonPath and want confirm that the change reached the DaemonSet. An empty jsonPath skips the check.
+			jsonPath string
+			want     string
+			reroll   bool
+		}
+
+		DescribeTable("should roll the node sensor pods only when the pod template changes",
+			func(c rerollCase) {
+				By("applying the sample FalconClusterGuard")
+				applyFCG(nil)
+				waitForFCGReconciled()
+				before := settledSensorPods()
+
+				By("changing the FalconClusterGuard field")
+				applyFCG(c.mutate)
+				waitForFCGReconciled()
+				if c.jsonPath != "" {
+					out, err := utils.Run(exec.Command("kubectl", "get", "daemonset", "falcon-sensor",
+						"-n", fcgConfig.namespace, "-o", "jsonpath="+c.jsonPath))
+					Expect(err).NotTo(HaveOccurred())
+					Expect(strings.TrimSpace(string(out))).To(Equal(c.want))
+				}
+
+				if c.reroll {
+					By("verifying every node sensor pod was replaced with the new revision")
+					Eventually(func(g Gomega) {
+						after, err := sensorPods()
+						g.Expect(err).NotTo(HaveOccurred())
+						for uid, hash := range after {
+							g.Expect(before).NotTo(HaveKey(uid), "node sensor pod %s was not replaced", uid)
+							g.Expect(slices.Collect(maps.Values(before))).NotTo(ContainElement(hash),
+								"node sensor pod %s still runs the old revision", uid)
+						}
+					}, sensorRolloutTimeout, defaultPollPeriod).Should(Succeed())
+				} else {
+					By("verifying the node sensor pods were not replaced")
+					Consistently(sensorPods, reconcileLoopValidationDuration, defaultPollPeriod).Should(Equal(before))
+				}
+
+				if reconcileLoopCheck {
+					By("validating no reconcile loop after the change")
+					validateNoReconcileLoop(controllerPodName, namespace, fcgConfig.kind, reconcileLoopValidationDuration, reconcileLoopThreshold)
+				}
+
+				By("restoring the sample FalconClusterGuard")
+				applyFCG(nil)
+				waitForFCGReconciled()
+				settledSensorPods()
+			},
+			Entry("falcon.trace (sensor ConfigMap)", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) { fcg.Spec.Falcon.Trace = "debug" },
+				reroll: true,
+			}),
+			Entry("nodeSensor.terminationGracePeriod", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					grace := int64(90)
+					fcg.Spec.NodeSensor.TerminationGracePeriod = &grace
+				},
+				jsonPath: "{.spec.template.spec.terminationGracePeriodSeconds}",
+				want:     "90",
+				reroll:   true,
+			}),
+			// The restore leaves this toleration on the DaemonSet, because tolerations missing from the spec are kept.
+			Entry("nodeSensor.tolerations", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					fcg.Spec.NodeSensor.Tolerations = &[]corev1.Toleration{
+						{Key: "e2e.crowdstrike.com/reroll", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule},
+					}
+				},
+				jsonPath: `{.spec.template.spec.tolerations[?(@.key=="e2e.crowdstrike.com/reroll")].effect}`,
+				want:     "NoSchedule",
+				reroll:   true,
+			}),
+			// Matches every node the DaemonSet already schedules to. The restore leaves this affinity on the DaemonSet,
+			// because an empty nodeAffinity is not applied.
+			Entry("nodeSensor.nodeAffinity", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					fcg.Spec.NodeSensor.NodeAffinity = corev1.NodeAffinity{
+						RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+							NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+								MatchExpressions: []corev1.NodeSelectorRequirement{
+									{Key: "kubernetes.io/os", Operator: corev1.NodeSelectorOpIn, Values: []string{"linux"}},
+								},
+							}},
+						},
+					}
+				},
+				jsonPath: "{.spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key}",
+				want:     "kubernetes.io/os",
+				reroll:   true,
+			}),
+			Entry("nodeSensor.resources", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					fcg.Spec.NodeSensor.SensorResources.Requests = falconv1alpha1.FalconClusterGuardResourceList{CPU: "10m", Memory: "50Mi"}
+				},
+				jsonPath: "{.spec.template.spec.containers[0].resources.requests.cpu}",
+				want:     "10m",
+				reroll:   true,
+			}),
+			Entry("nodeSensor.priorityClass.deploy", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					deploy := true
+					fcg.Spec.NodeSensor.PriorityClass.Deploy = &deploy
+				},
+				jsonPath: "{.spec.template.spec.priorityClassName}",
+				want:     "falcon-clusterguard-node-security-critical",
+				reroll:   true,
+			}),
+			Entry("nodeSensor.dnsConfig", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					ndots := "2"
+					fcg.Spec.NodeSensor.DNSConfig = &corev1.PodDNSConfig{Options: []corev1.PodDNSConfigOption{{Name: "ndots", Value: &ndots}}}
+				},
+				jsonPath: "{.spec.template.spec.dnsConfig.options[0].value}",
+				want:     "2",
+				reroll:   true,
+			}),
+			// Pending until reconcileDaemonSet compares ImagePullPolicy. A failure here would skip the rest of the
+			// Ordered suite.
+			PEntry("imagePullPolicy", rerollCase{
+				mutate:   func(fcg *falconv1alpha1.FalconClusterGuard) { fcg.Spec.ImagePullPolicy = corev1.PullAlways },
+				jsonPath: "{.spec.template.spec.containers[0].imagePullPolicy}",
+				want:     "Always",
+				reroll:   true,
+			}),
+			Entry("nodeSensor.serviceAccount.annotations (not in the pod template)", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					fcg.Spec.NodeSensor.ServiceAccount.Annotations = map[string]string{"e2e.crowdstrike.com/reroll": "true"}
+				},
+				reroll: false,
+			}),
+		)
+
+		It("should roll the controller Deployment when the webhook TLS secret is regenerated", func() {
+			// The webhook TLS secret is mounted only by the controller Deployment, so the node sensor DaemonSet
+			// doesn't roll.
+			controllerConfigVersion := func() (string, error) {
+				cmd := exec.Command("kubectl", "get", "deployment", "falcon-clusterguard-controller",
+					"-n", fcgConfig.namespace,
+					"-o", "jsonpath={.spec.template.metadata.annotations['falcon\\.config\\.version']}")
+				out, err := utils.Run(cmd)
+				return strings.TrimSpace(string(out)), err
+			}
+
+			By("deploying a FalconClusterGuard with admission control enabled")
+			// The rollout comes from the caBundle change on the ValidatingWebhookConfiguration, which exists only
+			// with admission control enabled.
+			var fcg falconv1alpha1.FalconClusterGuard
+			err := loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			admissionControlEnabled := true
+			fcg.Spec.ClusterGuardControllerConfig.AdmissionControlEnabled = &admissionControlEnabled
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			// Enabling admission control changes the ConfigMap, which rolls the controller in the pass that creates
+			// the ValidatingWebhookConfiguration. Wait for both before recording the version.
+			EventuallyWithOffset(1, func() error {
+				_, err := utils.Run(exec.Command("kubectl", "get", "validatingwebhookconfiguration",
+					"validating.falcon-kac.crowdstrike.com"))
+				return err
+			}, defaultTimeout, defaultPollPeriod).Should(Succeed())
+			fcgConfig.validateCrStatus()
+
+			By("recording the controller Deployment falcon.config.version annotation")
+			versionBefore, err := controllerConfigVersion()
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("deleting the webhook TLS secret to force certificate regeneration")
+			cmd := exec.Command("kubectl", "delete", "secret", "falcon-cg-controller-tls",
+				"-n", fcgConfig.namespace, "--ignore-not-found")
+			_, err = utils.Run(cmd)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("waiting for the operator to recreate the TLS secret")
+			EventuallyWithOffset(1, func() error {
+				cmd := exec.Command("kubectl", "get", "secret", "falcon-cg-controller-tls",
+					"-n", fcgConfig.namespace)
+				_, err := utils.Run(cmd)
+				return err
+			}, defaultTimeout, defaultPollPeriod).Should(Succeed())
+
+			By("waiting for the controller Deployment falcon.config.version annotation to change")
+			EventuallyWithOffset(1, controllerConfigVersion, defaultTimeout, defaultPollPeriod).
+				ShouldNot(Equal(versionBefore))
+
+			fcgConfig.validateCrStatus()
+
+			if reconcileLoopCheck {
+				By("validating no reconcile loop after TLS rotation")
+				validateNoReconcileLoop(controllerPodName, namespace, fcgConfig.kind, reconcileLoopValidationDuration, reconcileLoopThreshold)
+			}
+		})
+
+		It("should not reroll pods when spec is unchanged (idempotency)", func() {
+			By("ensuring a baseline FalconClusterGuard is deployed")
+			var fcg falconv1alpha1.FalconClusterGuard
+			err := loadManifest(manifest, &fcg)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			fcgConfig.validateCrStatus()
+
+			By("recording the current DaemonSet generation")
+			genBefore, err := dsGeneration()
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("re-applying the identical manifest")
+			err = applyManifest(&fcg, fcgConfig.namespace)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+			By("verifying the DaemonSet generation did not change")
+			Consistently(func() (string, error) {
+				return dsGeneration()
+			}, reconcileLoopValidationDuration, defaultPollPeriod).Should(Equal(genBefore))
+		})
+	})
+
+	Context("Falcon Cluster Guard Cleanup", Label("FalconClusterGuard"), func() {
+		manifest := "./config/samples/falcon_v1alpha1_falconclusterguard.yaml"
+		It("should cleanup successfully", func() {
+			fcgConfig.manageCrdInstance(crDelete, manifest)
+			fcgConfig.validateRunningStatus(shouldBeTerminated)
+			fcgConfig.waitForNamespaceDeletion()
+		})
+	})
+
 })

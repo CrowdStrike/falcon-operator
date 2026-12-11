@@ -3,6 +3,8 @@
 > [!IMPORTANT]
 > **Announcement:** In January 2027, the Falcon sensor for Linux (DaemonSet), Kubernetes Admission Controller (KAC), and Image Assessment at Runtime (IAR) will be consolidated into Falcon Cluster Guard. Read the [Falcon Cluster Guard Announcement](../../../../../FALCON_CLUSTER_GUARD.md) to prepare your environment.
 
+> [!NOTE]
+> For new deployments, [`FalconClusterGuard`](clusterguard.md) is recommended. Its Cluster Guard Controller provides admission control and cluster visibility, and it deploys the node sensor and the Image Analyzer from the same resource. `FalconAdmission` remains supported. Do not run a `FalconAdmission` alongside a `FalconClusterGuard`, because the cluster would then run two Falcon admission controllers.
 
 ## About FalconAdmission Custom Resource (CR)
 Falcon Operator introduces the FalconAdmission Custom Resource (CR) to the cluster. The resource is meant to install, configure, and uninstall the Falcon Admission Controller on the cluster.
@@ -78,7 +80,7 @@ spec:
 | admissionConfig.containerPort             | (optional) Configure the port the Falcon Admission Controller container listens on                                                                                                                                      |
 | admissionConfig.tls.validity              | (optional) Configure the validity of the TLS certificate used by the Falcon Admission Controller                                                                                                                        |
 | admissionConfig.failurePolicy             | (optional) Configure the failure policy of the Falcon Admission Controller                                                                                                                                              |
-| admissionConfig.disabledNamespaces.namespaces                | (optional) Configure the list of namespaces the Falcon Admission Controller validating webhook should ignore                                                                                         |
+| admissionConfig.disabledNamespaces.namespaces                | (optional) Additional namespaces the validating webhook should ignore. Always ignored: the install namespace, `kube-system`, `kube-public`, `falcon-system`, `falcon-kubernetes-protection`, OpenShift namespaces, and namespaces running Falcon pods                                                                                         |
 | admissionConfig.deployWatcher             | (optional) Determines if the falcon-watcher container is added to the Falcon Admission Controller Pod                                                                                                                   |
 | admissionConfig.watcherEnabled            | (optional) Determines if Kubernetes resources are watched for cluster visibility. Cannot be enabled when `admissionConfig.deployWatcher` is `false`.   |
 | admissionConfig.snapshotsEnabled          | (optional) Determines if snapshots of Kubernetes resources are periodically taken for cluster visibility. Cannot be enabled when `admissionConfig.deployWatcher` is `false`.                                              |
