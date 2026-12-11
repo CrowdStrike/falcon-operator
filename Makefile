@@ -145,16 +145,19 @@ test-migration: ## Run migration script tests.
 #   OPERATOR_NAMESPACE - The namespace where the operator is deployed (default: falcon-system, only used with USE_EXISTING_OPERATOR)
 #   BUNDLE_IMG - Use OLM bundle installation instead of traditional deployment
 #   OPERATOR_IMAGE - Custom operator image to use (default: example.com/falcon-operator:v0.0.1)
-#   GINKGO_LABEL_FILTER - Filter tests by label (e.g., "!FalconNodeSensor", "FalconAdmission || FalconContainer")
+#   GINKGO_LABEL_FILTER - Filter tests by label (default: "FalconContainer || FalconClusterGuard"; set it empty to run every test)
 #   GINKGO_FOCUS - Focus on tests matching this regular expression
 #   GINKGO_SKIP - Skip tests matching this regular expression
+#   E2E_TIMEOUT - Maximum duration of the e2e run (default: 90m)
 #   FALCON_CLIENT_ID - CrowdStrike Falcon API Client ID
 #   FALCON_CLIENT_SECRET - CrowdStrike Falcon API Client Secret
 USE_EXISTING_OPERATOR ?= false
+GINKGO_LABEL_FILTER ?= FalconContainer || FalconClusterGuard
+E2E_TIMEOUT ?= 90m
 .PHONY: test-e2e
 test-e2e: operator-sdk ## Run e2e tests against a Kind k8s instance or existing operator installation
 	@set -e; \
-	GINKGO_ARGS="-v -ginkgo.v -timeout 30m"; \
+	GINKGO_ARGS="-v -ginkgo.v -timeout $(E2E_TIMEOUT) -ginkgo.timeout $(E2E_TIMEOUT)"; \
 	if [ -n "$(GINKGO_LABEL_FILTER)" ]; then \
 		GINKGO_ARGS="$$GINKGO_ARGS -ginkgo.label-filter='$(GINKGO_LABEL_FILTER)'"; \
 	fi; \

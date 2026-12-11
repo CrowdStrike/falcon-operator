@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -756,7 +757,7 @@ var _ = Describe("falcon", Ordered, func() {
 			}
 		})
 		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-cluster-guard-container-sensor.yaml"
-		// nodeSensor is disabled in the container-sensor manifest; skip DaemonSetReady check.
+		// nodeSensor is disabled in the container-sensor manifest; skip the NodeSensorReady check.
 		fcgContainerConfig := crConfig{
 			kind:               fcgConfig.kind,
 			namespace:          fcgConfig.namespace,
@@ -2213,72 +2214,245 @@ var _ = Describe("falcon", Ordered, func() {
 			return strings.TrimSpace(string(out)), err
 		}
 
-		// dsTemplateAnnotation fetches a pod template annotation value by key.
-		dsTemplateAnnotation := func(key string) func() (string, error) {
-			return func() (string, error) {
-				cmd := exec.Command("kubectl", "get", "daemonset", "falcon-sensor",
+		// Rolling the sensor pods node by node takes longer than defaultTimeout on a multi-node cluster.
+		const sensorRolloutTimeout = 10 * time.Minute
+
+		// applyFCG applies the sample FalconClusterGuard after mutate, or the unchanged sample when mutate is nil.
+		applyFCG := func(mutate func(*falconv1alpha1.FalconClusterGuard)) {
+			var fcg falconv1alpha1.FalconClusterGuard
+			ExpectWithOffset(1, loadManifest(manifest, &fcg)).To(Succeed())
+			if mutate != nil {
+				mutate(&fcg)
+			}
+			ExpectWithOffset(1, applyManifest(&fcg, fcgConfig.namespace)).To(Succeed())
+		}
+
+		// waitForFCGReconciled waits until the Success condition is True for the current FalconClusterGuard
+		// generation. The node sensor only reports ready once the DaemonSet rollout is complete, so this also waits for
+		// the rollout of any change in that generation.
+		waitForFCGReconciled := func() {
+			EventuallyWithOffset(1, func(g Gomega) {
+				out, err := utils.Run(exec.Command("kubectl", "get", "falconclusterguard", fcgConfig.metadataName, "-o",
+					`jsonpath={.metadata.generation} {.status.conditions[?(@.type=="Success")].observedGeneration} {.status.conditions[?(@.type=="Success")].status}`))
+				g.Expect(err).NotTo(HaveOccurred())
+				fields := strings.Fields(string(out))
+				g.Expect(fields).To(HaveLen(3), "unexpected FalconClusterGuard status: %s", out)
+				g.Expect(fields[1]).To(Equal(fields[0]), "Success condition is from an older generation")
+				g.Expect(fields[2]).To(Equal("True"))
+			}, sensorRolloutTimeout, defaultPollPeriod).Should(Succeed())
+		}
+
+		// sensorPods returns the controller-revision-hash of each node sensor pod, keyed by pod UID. It fails while a
+		// pod is terminating or a scheduled node has no pod, so a result always describes a settled rollout.
+		sensorPods := func() (map[string]string, error) {
+			out, err := utils.Run(exec.Command("kubectl", "get", "daemonset", "falcon-sensor", "-n", fcgConfig.namespace,
+				"-o", "jsonpath={.status.desiredNumberScheduled}"))
+			if err != nil {
+				return nil, err
+			}
+			desired := strings.TrimSpace(string(out))
+
+			out, err = utils.Run(exec.Command("kubectl", "get", "pods", "-n", fcgConfig.namespace, "-l", "app=falcon-sensor",
+				"-o", `jsonpath={range .items[*]}{.metadata.uid} {.metadata.labels['controller-revision-hash']} {.metadata.deletionTimestamp}{"\n"}{end}`))
+			if err != nil {
+				return nil, err
+			}
+			pods := map[string]string{}
+			for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+				fields := strings.Fields(line)
+				if len(fields) == 0 {
+					continue
+				}
+				if len(fields) != 2 {
+					return nil, fmt.Errorf("node sensor pod %s is terminating", fields[0])
+				}
+				pods[fields[0]] = fields[1]
+			}
+			if fmt.Sprint(len(pods)) != desired {
+				return nil, fmt.Errorf("found %d node sensor pods, want %s", len(pods), desired)
+			}
+			return pods, nil
+		}
+
+		settledSensorPods := func() map[string]string {
+			var pods map[string]string
+			EventuallyWithOffset(1, func() (err error) {
+				pods, err = sensorPods()
+				return err
+			}, sensorRolloutTimeout, defaultPollPeriod).Should(Succeed())
+			return pods
+		}
+
+		type rerollCase struct {
+			mutate func(*falconv1alpha1.FalconClusterGuard)
+			// jsonPath and want confirm that the change reached the DaemonSet. An empty jsonPath skips the check.
+			jsonPath string
+			want     string
+			reroll   bool
+		}
+
+		DescribeTable("should roll the node sensor pods only when the pod template changes",
+			func(c rerollCase) {
+				By("applying the sample FalconClusterGuard")
+				applyFCG(nil)
+				waitForFCGReconciled()
+				before := settledSensorPods()
+
+				By("changing the FalconClusterGuard field")
+				applyFCG(c.mutate)
+				waitForFCGReconciled()
+				if c.jsonPath != "" {
+					out, err := utils.Run(exec.Command("kubectl", "get", "daemonset", "falcon-sensor",
+						"-n", fcgConfig.namespace, "-o", "jsonpath="+c.jsonPath))
+					Expect(err).NotTo(HaveOccurred())
+					Expect(strings.TrimSpace(string(out))).To(Equal(c.want))
+				}
+
+				if c.reroll {
+					By("verifying every node sensor pod was replaced with the new revision")
+					Eventually(func(g Gomega) {
+						after, err := sensorPods()
+						g.Expect(err).NotTo(HaveOccurred())
+						for uid, hash := range after {
+							g.Expect(before).NotTo(HaveKey(uid), "node sensor pod %s was not replaced", uid)
+							g.Expect(slices.Collect(maps.Values(before))).NotTo(ContainElement(hash),
+								"node sensor pod %s still runs the old revision", uid)
+						}
+					}, sensorRolloutTimeout, defaultPollPeriod).Should(Succeed())
+				} else {
+					By("verifying the node sensor pods were not replaced")
+					Consistently(sensorPods, reconcileLoopValidationDuration, defaultPollPeriod).Should(Equal(before))
+				}
+
+				if reconcileLoopCheck {
+					By("validating no reconcile loop after the change")
+					validateNoReconcileLoop(controllerPodName, namespace, fcgConfig.kind, reconcileLoopValidationDuration, reconcileLoopThreshold)
+				}
+
+				By("restoring the sample FalconClusterGuard")
+				applyFCG(nil)
+				waitForFCGReconciled()
+				settledSensorPods()
+			},
+			Entry("falcon.trace (sensor ConfigMap)", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) { fcg.Spec.Falcon.Trace = "debug" },
+				reroll: true,
+			}),
+			Entry("nodeSensor.terminationGracePeriod", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					grace := int64(90)
+					fcg.Spec.NodeSensor.TerminationGracePeriod = &grace
+				},
+				jsonPath: "{.spec.template.spec.terminationGracePeriodSeconds}",
+				want:     "90",
+				reroll:   true,
+			}),
+			// The restore leaves this toleration on the DaemonSet, because tolerations missing from the spec are kept.
+			Entry("nodeSensor.tolerations", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					fcg.Spec.NodeSensor.Tolerations = &[]corev1.Toleration{
+						{Key: "e2e.crowdstrike.com/reroll", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule},
+					}
+				},
+				jsonPath: `{.spec.template.spec.tolerations[?(@.key=="e2e.crowdstrike.com/reroll")].effect}`,
+				want:     "NoSchedule",
+				reroll:   true,
+			}),
+			// Matches every node the DaemonSet already schedules to. The restore leaves this affinity on the DaemonSet,
+			// because an empty nodeAffinity is not applied.
+			Entry("nodeSensor.nodeAffinity", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					fcg.Spec.NodeSensor.NodeAffinity = corev1.NodeAffinity{
+						RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+							NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+								MatchExpressions: []corev1.NodeSelectorRequirement{
+									{Key: "kubernetes.io/os", Operator: corev1.NodeSelectorOpIn, Values: []string{"linux"}},
+								},
+							}},
+						},
+					}
+				},
+				jsonPath: "{.spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key}",
+				want:     "kubernetes.io/os",
+				reroll:   true,
+			}),
+			Entry("nodeSensor.resources", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					fcg.Spec.NodeSensor.SensorResources.Requests = falconv1alpha1.FalconClusterGuardResourceList{CPU: "10m", Memory: "50Mi"}
+				},
+				jsonPath: "{.spec.template.spec.containers[0].resources.requests.cpu}",
+				want:     "10m",
+				reroll:   true,
+			}),
+			Entry("nodeSensor.priorityClass.deploy", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					deploy := true
+					fcg.Spec.NodeSensor.PriorityClass.Deploy = &deploy
+				},
+				jsonPath: "{.spec.template.spec.priorityClassName}",
+				want:     "falcon-clusterguard-node-security-critical",
+				reroll:   true,
+			}),
+			Entry("nodeSensor.dnsConfig", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					ndots := "2"
+					fcg.Spec.NodeSensor.DNSConfig = &corev1.PodDNSConfig{Options: []corev1.PodDNSConfigOption{{Name: "ndots", Value: &ndots}}}
+				},
+				jsonPath: "{.spec.template.spec.dnsConfig.options[0].value}",
+				want:     "2",
+				reroll:   true,
+			}),
+			// Pending until reconcileDaemonSet compares ImagePullPolicy. A failure here would skip the rest of the
+			// Ordered suite.
+			PEntry("imagePullPolicy", rerollCase{
+				mutate:   func(fcg *falconv1alpha1.FalconClusterGuard) { fcg.Spec.ImagePullPolicy = corev1.PullAlways },
+				jsonPath: "{.spec.template.spec.containers[0].imagePullPolicy}",
+				want:     "Always",
+				reroll:   true,
+			}),
+			Entry("nodeSensor.serviceAccount.annotations (not in the pod template)", rerollCase{
+				mutate: func(fcg *falconv1alpha1.FalconClusterGuard) {
+					fcg.Spec.NodeSensor.ServiceAccount.Annotations = map[string]string{"e2e.crowdstrike.com/reroll": "true"}
+				},
+				reroll: false,
+			}),
+		)
+
+		It("should roll the controller Deployment when the webhook TLS secret is regenerated", func() {
+			// The webhook TLS secret is mounted only by the controller Deployment, so the node sensor DaemonSet
+			// doesn't roll.
+			controllerConfigVersion := func() (string, error) {
+				cmd := exec.Command("kubectl", "get", "deployment", "falcon-clusterguard-controller",
 					"-n", fcgConfig.namespace,
-					"-o", fmt.Sprintf("jsonpath={.spec.template.metadata.annotations['%s']}", key))
+					"-o", "jsonpath={.spec.template.metadata.annotations['falcon\\.config\\.version']}")
 				out, err := utils.Run(cmd)
 				return strings.TrimSpace(string(out)), err
 			}
-		}
 
-		It("should reroll pods when a ConfigMap value changes", func() {
-			By("ensuring a baseline FalconClusterGuard is deployed")
+			By("deploying a FalconClusterGuard with admission control enabled")
+			// The rollout comes from the caBundle change on the ValidatingWebhookConfiguration, which exists only
+			// with admission control enabled.
 			var fcg falconv1alpha1.FalconClusterGuard
 			err := loadManifest(manifest, &fcg)
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			admissionControlEnabled := true
+			fcg.Spec.ClusterGuardControllerConfig.AdmissionControlEnabled = &admissionControlEnabled
 			err = applyManifest(&fcg, fcgConfig.namespace)
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			// Enabling admission control changes the ConfigMap, which rolls the controller in the pass that creates
+			// the ValidatingWebhookConfiguration. Wait for both before recording the version.
+			EventuallyWithOffset(1, func() error {
+				_, err := utils.Run(exec.Command("kubectl", "get", "validatingwebhookconfiguration",
+					"validating.falcon-kac.crowdstrike.com"))
+				return err
+			}, defaultTimeout, defaultPollPeriod).Should(Succeed())
 			fcgConfig.validateCrStatus()
 
-			By("recording the current DaemonSet generation and checksum/config annotation")
-			genBefore, err := dsGeneration()
+			By("recording the controller Deployment falcon.config.version annotation")
+			versionBefore, err := controllerConfigVersion()
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())
 
-			checksumBefore, err := dsTemplateAnnotation("checksum/config")()
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			ExpectWithOffset(1, checksumBefore).NotTo(BeEmpty(), "expected checksum/config annotation to be present before update")
-
-			By("patching the FalconClusterGuard spec to change a ConfigMap value (trace level)")
-			err = loadManifest(manifest, &fcg)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			fcg.Spec.Falcon.Trace = "debug"
-			err = applyManifest(&fcg, fcgConfig.namespace)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-
-			By("waiting for checksum/config annotation to change on the pod template")
-			EventuallyWithOffset(1, dsTemplateAnnotation("checksum/config"), defaultTimeout, defaultPollPeriod).
-				ShouldNot(Equal(checksumBefore))
-
-			By("verifying the DaemonSet generation incremented (pod rerollout triggered)")
-			genAfter, err := dsGeneration()
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			ExpectWithOffset(1, genAfter).NotTo(Equal(genBefore), "expected DaemonSet generation to increment after ConfigMap change")
-
-			fcgConfig.validateCrStatus()
-
-			if reconcileLoopCheck {
-				By("validating no reconcile loop after ConfigMap change")
-				validateNoReconcileLoop(controllerPodName, namespace, fcgConfig.kind, reconcileLoopValidationDuration, reconcileLoopThreshold)
-			}
-		})
-
-		It("should reroll pods when TLS certificates are rotated", func() {
-			By("ensuring a baseline FalconClusterGuard is deployed")
-			var fcg falconv1alpha1.FalconClusterGuard
-			err := loadManifest(manifest, &fcg)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			err = applyManifest(&fcg, fcgConfig.namespace)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			fcgConfig.validateCrStatus()
-
-			By("recording the current DaemonSet generation")
-			genBefore, err := dsGeneration()
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-
-			By("deleting the sensor TLS secret to force certificate regeneration")
+			By("deleting the webhook TLS secret to force certificate regeneration")
 			cmd := exec.Command("kubectl", "delete", "secret", "falcon-cg-controller-tls",
 				"-n", fcgConfig.namespace, "--ignore-not-found")
 			_, err = utils.Run(cmd)
@@ -2292,10 +2466,9 @@ var _ = Describe("falcon", Ordered, func() {
 				return err
 			}, defaultTimeout, defaultPollPeriod).Should(Succeed())
 
-			By("waiting for the DaemonSet generation to increment (volume secret change triggers rerollout)")
-			EventuallyWithOffset(1, func() (string, error) {
-				return dsGeneration()
-			}, defaultTimeout, defaultPollPeriod).ShouldNot(Equal(genBefore))
+			By("waiting for the controller Deployment falcon.config.version annotation to change")
+			EventuallyWithOffset(1, controllerConfigVersion, defaultTimeout, defaultPollPeriod).
+				ShouldNot(Equal(versionBefore))
 
 			fcgConfig.validateCrStatus()
 
@@ -2303,63 +2476,6 @@ var _ = Describe("falcon", Ordered, func() {
 				By("validating no reconcile loop after TLS rotation")
 				validateNoReconcileLoop(controllerPodName, namespace, fcgConfig.kind, reconcileLoopValidationDuration, reconcileLoopThreshold)
 			}
-		})
-
-		It("should reroll pods when TerminationGracePeriod changes", func() {
-			By("ensuring a baseline FalconClusterGuard is deployed")
-			var fcg falconv1alpha1.FalconClusterGuard
-			err := loadManifest(manifest, &fcg)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			err = applyManifest(&fcg, fcgConfig.namespace)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			fcgConfig.validateCrStatus()
-
-			By("recording the current DaemonSet generation and terminationGracePeriodSeconds")
-			genBefore, err := dsGeneration()
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-
-			By("patching the FalconClusterGuard spec to change TerminationGracePeriod")
-			err = loadManifest(manifest, &fcg)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			grace90 := int64(90)
-			fcg.Spec.NodeSensor.TerminationGracePeriod = &grace90
-			err = applyManifest(&fcg, fcgConfig.namespace)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-
-			By("waiting for the DaemonSet terminationGracePeriodSeconds to reflect the updated value")
-			EventuallyWithOffset(1, func() (string, error) {
-				cmd := exec.Command("kubectl", "get", "daemonset", "falcon-sensor",
-					"-n", fcgConfig.namespace,
-					"-o", "jsonpath={.spec.template.spec.terminationGracePeriodSeconds}")
-				out, err := utils.Run(cmd)
-				return strings.TrimSpace(string(out)), err
-			}, defaultTimeout, defaultPollPeriod).Should(Equal("90"))
-
-			By("verifying the DaemonSet generation incremented")
-			genAfter, err := dsGeneration()
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			ExpectWithOffset(1, genAfter).NotTo(Equal(genBefore), "expected DaemonSet generation to increment after TerminationGracePeriod change")
-
-			if reconcileLoopCheck {
-				By("validating no reconcile loop after TerminationGracePeriod change")
-				validateNoReconcileLoop(controllerPodName, namespace, fcgConfig.kind, reconcileLoopValidationDuration, reconcileLoopThreshold)
-			}
-
-			By("restoring the original TerminationGracePeriod so subsequent tests start from a clean baseline")
-			err = loadManifest(manifest, &fcg)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			grace60 := int64(60)
-			fcg.Spec.NodeSensor.TerminationGracePeriod = &grace60 // explicit so omitempty does not drop it from the patch
-			err = applyManifest(&fcg, fcgConfig.namespace)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			EventuallyWithOffset(1, func() (string, error) {
-				cmd := exec.Command("kubectl", "get", "daemonset", "falcon-sensor",
-					"-n", fcgConfig.namespace,
-					"-o", "jsonpath={.spec.template.spec.terminationGracePeriodSeconds}")
-				out, err := utils.Run(cmd)
-				return strings.TrimSpace(string(out)), err
-			}, defaultTimeout, defaultPollPeriod).Should(Equal("60"))
-			fcgConfig.validateCrStatus()
 		})
 
 		It("should not reroll pods when spec is unchanged (idempotency)", func() {

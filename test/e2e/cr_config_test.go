@@ -27,7 +27,7 @@ type crConfig struct {
 	namespace          string // InstallNamespace for the Spec
 	metadataName       string // The name of the resource expected in metadata.name
 	componentName      string // Component name in the metadata.labels
-	nodeSensorDisabled bool   // Set to true when nodeSensor.enabled=false to skip DaemonSetReady check
+	nodeSensorDisabled bool   // Set to true when nodeSensor.enabled=false to skip the NodeSensorReady check
 }
 type crOperation struct {
 	command string
@@ -113,16 +113,18 @@ func (cr crConfig) validateCrStatus() {
 			return fmt.Errorf("Success condition status should be True, got: %s", status)
 		}
 
-		// Check resource-specific condition (DaemonSetReady, DeploymentReady, or both for FalconClusterGuard)
+		// Check resource-specific condition (DaemonSetReady, DeploymentReady, or the FalconClusterGuard component
+		// conditions). On FalconClusterGuard, DeploymentReady and DaemonSetReady only record whether the last write to
+		// that kind succeeded, not readiness.
 		var conditionTypes []string
 		switch cr.kind {
 		case "FalconNodeSensor":
 			conditionTypes = []string{"DaemonSetReady"}
 		case "FalconClusterGuard":
 			if cr.nodeSensorDisabled {
-				conditionTypes = []string{"DeploymentReady"}
+				conditionTypes = []string{"ClusterGuardControllerReady"}
 			} else {
-				conditionTypes = []string{"DeploymentReady", "DaemonSetReady"}
+				conditionTypes = []string{"ClusterGuardControllerReady", "NodeSensorReady"}
 			}
 		default:
 			conditionTypes = []string{"DeploymentReady"}

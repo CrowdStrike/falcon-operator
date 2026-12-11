@@ -18,6 +18,7 @@ import (
 	//nolint:golint
 	//nolint:revive
 	. "github.com/onsi/gomega"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/yaml"
 )
 
@@ -179,6 +180,10 @@ func (c crConfig) validateInitContainerReadOnlyRootFilesystem() {
 	ExpectWithOffset(1, string(output)).To(Equal("true"))
 }
 
+// nodeSensorMaxUnavailable speeds up FalconClusterGuard node sensor rollouts in e2e. The default of one pod at a
+// time makes every DaemonSet change take a minute or more on a multi-node cluster.
+const nodeSensorMaxUnavailable = "25%"
+
 // loadManifest reads a manifest file, unmarshals it into the provided object, and updates credentials
 func loadManifest(manifest string, obj any) error {
 	manifestPath := filepath.Join(projectDir, manifest)
@@ -189,6 +194,11 @@ func loadManifest(manifest string, obj any) error {
 
 	if err := yaml.Unmarshal(data, obj); err != nil {
 		return err
+	}
+
+	if fcg, ok := obj.(*falconv1alpha1.FalconClusterGuard); ok {
+		maxUnavailable := intstr.FromString(nodeSensorMaxUnavailable)
+		fcg.Spec.NodeSensor.DSUpdateStrategy.RollingUpdate.MaxUnavailable = &maxUnavailable
 	}
 
 	falconClientID, falconClientSecret := getCredentials()
@@ -251,6 +261,8 @@ func applyManifestFile(manifest string) error {
 		return err
 	}
 
+	setFCGNodeSensorMaxUnavailable(raw)
+
 	falconClientID, falconClientSecret := getCredentials()
 	if falconClientID != "" && falconClientSecret != "" {
 		spec, _ := raw["spec"].(map[string]any)
@@ -276,6 +288,37 @@ func applyManifestFile(manifest string) error {
 	cmd.Stdin = strings.NewReader(string(out))
 	_, err = utils.Run(cmd)
 	return err
+}
+
+// setFCGNodeSensorMaxUnavailable sets nodeSensorMaxUnavailable on a raw FalconClusterGuard manifest, or on a
+// FalconDeployment manifest that deploys FalconClusterGuard.
+func setFCGNodeSensorMaxUnavailable(raw map[string]any) {
+	spec, _ := raw["spec"].(map[string]any)
+	if spec == nil {
+		return
+	}
+	switch raw["kind"] {
+	case "FalconClusterGuard":
+	case "FalconDeployment":
+		if deploy, _ := spec["deployClusterGuard"].(bool); !deploy {
+			return
+		}
+		spec = nestedMap(spec, "falconClusterGuard")
+	default:
+		return
+	}
+	nestedMap(nestedMap(nestedMap(spec, "nodeSensor"), "updateStrategy"), "rollingUpdate")["maxUnavailable"] =
+		nodeSensorMaxUnavailable
+}
+
+// nestedMap returns m[key] as a map, creating it when missing.
+func nestedMap(m map[string]any, key string) map[string]any {
+	child, _ := m[key].(map[string]any)
+	if child == nil {
+		child = map[string]any{}
+		m[key] = child
+	}
+	return child
 }
 
 // applyFalconDeploymentWithFalconSecret creates the Falcon API credentials secret, applies the FalconDeployment
