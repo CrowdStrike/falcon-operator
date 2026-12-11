@@ -686,30 +686,34 @@ func (a *ClusterGuardController) reconcileDeployment(ctx context.Context) error 
 
 func (a *ClusterGuardController) triggerRollingDeployment(ctx context.Context) error {
 	const configVersionAnnotation = "falcon.config.version"
-	existing := &appsv1.Deployment{}
-	if err := pkgcommon.GetNamespacedObject(ctx, a.r, a.r.GetK8sReader(),
-		types.NamespacedName{Name: pkgcommon.ClusterGuardControllerDeploymentName, Namespace: a.cfg.InstallNamespace},
-		existing); err != nil {
-		a.r.GetLog().Error(err, "Failed to get FalconClusterGuard Deployment for rolling restart")
-		return err
-	}
-
-	if existing.Spec.Template.Annotations == nil {
-		existing.Spec.Template.Annotations = make(map[string]string)
-	}
-	if v, ok := existing.Spec.Template.Annotations[configVersionAnnotation]; ok {
-		i, err := strconv.Atoi(v)
-		if err != nil {
+	// reconcileDeployment may have just updated the Deployment, so the cached copy is often stale. Read it from the
+	// API server and retry on conflict, because the change that needs this rollout is not detected again.
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		existing := &appsv1.Deployment{}
+		if err := a.r.GetK8sReader().Get(ctx,
+			types.NamespacedName{Name: pkgcommon.ClusterGuardControllerDeploymentName, Namespace: a.cfg.InstallNamespace},
+			existing); err != nil {
+			a.r.GetLog().Error(err, "Failed to get FalconClusterGuard Deployment for rolling restart")
 			return err
 		}
-		existing.Spec.Template.Annotations[configVersionAnnotation] = strconv.Itoa(i + 1)
-	} else {
-		existing.Spec.Template.Annotations[configVersionAnnotation] = "1"
-	}
 
-	a.r.GetLog().Info("Rolling FalconClusterGuard Deployment due to non-deployment configuration change")
-	existing.SetGroupVersionKind(appsv1.SchemeGroupVersion.WithKind("Deployment"))
-	return k8sutils.Update(a.r, ctx, a.cfg.Request, a.r.GetLog(), a.cfg.Owner, a.cfg.Status, existing)
+		if existing.Spec.Template.Annotations == nil {
+			existing.Spec.Template.Annotations = make(map[string]string)
+		}
+		if v, ok := existing.Spec.Template.Annotations[configVersionAnnotation]; ok {
+			i, err := strconv.Atoi(v)
+			if err != nil {
+				return err
+			}
+			existing.Spec.Template.Annotations[configVersionAnnotation] = strconv.Itoa(i + 1)
+		} else {
+			existing.Spec.Template.Annotations[configVersionAnnotation] = "1"
+		}
+
+		a.r.GetLog().Info("Rolling FalconClusterGuard Deployment due to non-deployment configuration change")
+		existing.SetGroupVersionKind(appsv1.SchemeGroupVersion.WithKind("Deployment"))
+		return k8sutils.Update(a.r, ctx, a.cfg.Request, a.r.GetLog(), a.cfg.Owner, a.cfg.Status, existing)
+	})
 }
 
 // falconClientEnv returns the env vars for the falcon-client container.
