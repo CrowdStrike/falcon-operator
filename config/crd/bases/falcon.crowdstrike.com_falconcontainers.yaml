@@ -2222,6 +2222,12 @@ spec:
                           More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                         type: object
                     type: object
+                  runtimeClassName:
+                    description: |-
+                      RuntimeClassName is the RuntimeClass used by the injector Deployment pods, e.g. for Kata Containers.
+                      The RuntimeClass must already exist in the cluster.
+                    maxLength: 253
+                    type: string
                   sensorResources:
                     description: ResourceRequirements describes the compute resource
                       requirements.

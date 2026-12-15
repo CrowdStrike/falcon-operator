@@ -48,6 +48,7 @@ spec:
     imagePullPolicy: Always
     imagePullSecret: your-pre-created-secret
     listenPort: 4433
+    runtimeClassName: kata-clh
     sensorResources:
       limits:
         cpu: 500m

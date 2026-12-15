@@ -32,6 +32,18 @@ func TestSideCarDeployment(t *testing.T) {
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("Deployment() mismatch (-want +got): %s", diff)
 	}
+
+	runtimeClassName := "kata-clh"
+	falconContainer.Spec.Injector.RuntimeClassName = &runtimeClassName
+	want = testSideCarDeployment("test", "test", "test", "test", falconContainer)
+
+	got = SideCarDeployment("test", "test", "test", "test", falconContainer)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Deployment() mismatch (-want +got): %s", diff)
+	}
+	if got.Spec.Template.Spec.RuntimeClassName == nil || *got.Spec.Template.Spec.RuntimeClassName != runtimeClassName {
+		t.Errorf("Deployment() runtimeClassName = %v, want %s", got.Spec.Template.Spec.RuntimeClassName, runtimeClassName)
+	}
 }
 
 // TestAdmissionDeployment tests the Admission Controller Deployment function
@@ -304,6 +316,7 @@ func testSideCarDeployment(name string, namespace string, component string, imag
 					},
 					InitContainers:     initContainers,
 					ServiceAccountName: common.SidecarServiceAccountName,
+					RuntimeClassName:   falconContainer.Spec.Injector.RuntimeClassName,
 					Containers: []corev1.Container{
 						{
 							Name:            "falcon-sensor",

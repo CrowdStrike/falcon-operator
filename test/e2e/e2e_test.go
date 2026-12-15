@@ -657,6 +657,35 @@ var _ = Describe("falcon", Ordered, func() {
 		})
 	})
 
+	Context("Falcon Sidecar Sensor with RuntimeClass", Label("FalconContainer"), func() {
+		const runtimeClassName = "kata-clh"
+		var runtimeHandler string
+		BeforeEach(func() {
+			if isOpenShift() {
+				Skip("FalconContainer is not supported on OpenShift - skipping")
+			}
+			runtimeHandler = runtimeHandlerOnAllNodes()
+			if runtimeHandler == "" {
+				Skip("No runtime handler is advertised by every node (e.g. Docker via cri-dockerd) - skipping RuntimeClass tests")
+			}
+		})
+		manifest := "./config/samples/falcon_v1alpha1_falconcontainer-with-runtimeclass.yaml"
+		It("should deploy successfully", func() {
+			createRuntimeClass(runtimeClassName, runtimeHandler)
+			updateManifestApiCreds(manifest)
+			sidecarConfig.manageCrdInstance(crApply, manifest)
+			sidecarConfig.validateRunningStatus(shouldBeRunning)
+			sidecarConfig.validateCrStatus()
+			sidecarConfig.validateInjectorRuntimeClass(runtimeClassName)
+		})
+		It("should cleanup successfully", func() {
+			sidecarConfig.manageCrdInstance(crDelete, manifest)
+			sidecarConfig.validateRunningStatus(shouldBeTerminated)
+			sidecarConfig.waitForNamespaceDeletion()
+			deleteRuntimeClass(runtimeClassName)
+		})
+	})
+
 	Context("Falcon Deployment Controller with Container Sensor", Label("FalconDeployment"), func() {
 		BeforeEach(func() {
 			if isOpenShift() {

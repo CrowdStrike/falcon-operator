@@ -167,6 +167,11 @@ func (r *FalconContainerReconciler) reconcileDeployment(ctx context.Context, log
 		update = true
 	}
 
+	if !reflect.DeepEqual(deployment.Spec.Template.Spec.RuntimeClassName, existingDeployment.Spec.Template.Spec.RuntimeClassName) {
+		existingDeployment.Spec.Template.Spec.RuntimeClassName = deployment.Spec.Template.Spec.RuntimeClassName
+		update = true
+	}
+
 	if update {
 		return existingDeployment, r.Update(ctx, log, falconContainer, existingDeployment)
 	}

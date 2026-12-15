@@ -812,6 +812,7 @@ spec:
                     description: Falcon OAuth2 API Client Secret
                     type: string
                   cloud_region:
+                    default: autodiscover
                     description: Cloud Region defines CrowdStrike Falcon Cloud Region
                       to which the operator will connect and register.
                     enum:
@@ -823,8 +824,6 @@ spec:
                     - us-gov-1
                     - us-gov-2
                     type: string
-                required:
-                - cloud_region
                 type: object
               falconSecret:
                 default:
@@ -1132,6 +1131,7 @@ spec:
                     description: Falcon OAuth2 API Client Secret
                     type: string
                   cloud_region:
+                    default: autodiscover
                     description: Cloud Region defines CrowdStrike Falcon Cloud Region
                       to which the operator will connect and register.
                     enum:
@@ -1143,8 +1143,6 @@ spec:
                     - us-gov-1
                     - us-gov-2
                     type: string
-                required:
-                - cloud_region
                 type: object
               falconSecret:
                 default:
@@ -3209,6 +3207,12 @@ spec:
                           More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                         type: object
                     type: object
+                  runtimeClassName:
+                    description: |-
+                      RuntimeClassName is the RuntimeClass used by the injector Deployment pods, e.g. for Kata Containers.
+                      The RuntimeClass must already exist in the cluster.
+                    maxLength: 253
+                    type: string
                   sensorResources:
                     description: ResourceRequirements describes the compute resource
                       requirements.
@@ -3698,6 +3702,7 @@ spec:
                     description: Falcon OAuth2 API Client Secret
                     type: string
                   cloud_region:
+                    default: autodiscover
                     description: Cloud Region defines CrowdStrike Falcon Cloud Region
                       to which the operator will connect and register.
                     enum:
@@ -3709,8 +3714,6 @@ spec:
                     - us-gov-1
                     - us-gov-2
                     type: string
-                required:
-                - cloud_region
                 type: object
               falconAdmission:
                 default: {}
@@ -4469,6 +4472,7 @@ spec:
                         description: Falcon OAuth2 API Client Secret
                         type: string
                       cloud_region:
+                        default: autodiscover
                         description: Cloud Region defines CrowdStrike Falcon Cloud
                           Region to which the operator will connect and register.
                         enum:
@@ -4480,8 +4484,6 @@ spec:
                         - us-gov-1
                         - us-gov-2
                         type: string
-                    required:
-                    - cloud_region
                     type: object
                   falconSecret:
                     default:
@@ -4672,6 +4674,7 @@ spec:
                         description: Falcon OAuth2 API Client Secret
                         type: string
                       cloud_region:
+                        default: autodiscover
                         description: Cloud Region defines CrowdStrike Falcon Cloud
                           Region to which the operator will connect and register.
                         enum:
@@ -4683,8 +4686,6 @@ spec:
                         - us-gov-1
                         - us-gov-2
                         type: string
-                    required:
-                    - cloud_region
                     type: object
                   falconSecret:
                     default:
@@ -6761,6 +6762,12 @@ spec:
                               More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                             type: object
                         type: object
+                      runtimeClassName:
+                        description: |-
+                          RuntimeClassName is the RuntimeClass used by the injector Deployment pods, e.g. for Kata Containers.
+                          The RuntimeClass must already exist in the cluster.
+                        maxLength: 253
+                        type: string
                       sensorResources:
                         description: ResourceRequirements describes the compute resource
                           requirements.
@@ -7115,6 +7122,7 @@ spec:
                         description: Falcon OAuth2 API Client Secret
                         type: string
                       cloud_region:
+                        default: autodiscover
                         description: Cloud Region defines CrowdStrike Falcon Cloud
                           Region to which the operator will connect and register.
                         enum:
@@ -7126,8 +7134,6 @@ spec:
                         - us-gov-1
                         - us-gov-2
                         type: string
-                    required:
-                    - cloud_region
                     type: object
                   falconSecret:
                     default:
@@ -7798,6 +7804,7 @@ spec:
                         description: Falcon OAuth2 API Client Secret
                         type: string
                       cloud_region:
+                        default: autodiscover
                         description: Cloud Region defines CrowdStrike Falcon Cloud
                           Region to which the operator will connect and register.
                         enum:
@@ -7809,8 +7816,6 @@ spec:
                         - us-gov-1
                         - us-gov-2
                         type: string
-                    required:
-                    - cloud_region
                     type: object
                   falconSecret:
                     default:
@@ -8551,6 +8556,7 @@ spec:
                     description: Falcon OAuth2 API Client Secret
                     type: string
                   cloud_region:
+                    default: autodiscover
                     description: Cloud Region defines CrowdStrike Falcon Cloud Region
                       to which the operator will connect and register.
                     enum:
@@ -8562,8 +8568,6 @@ spec:
                     - us-gov-1
                     - us-gov-2
                     type: string
-                required:
-                - cloud_region
                 type: object
               falconSecret:
                 default:
@@ -9347,6 +9351,7 @@ spec:
                     description: Falcon OAuth2 API Client Secret
                     type: string
                   cloud_region:
+                    default: autodiscover
                     description: Cloud Region defines CrowdStrike Falcon Cloud Region
                       to which the operator will connect and register.
                     enum:
@@ -9358,8 +9363,6 @@ spec:
                     - us-gov-1
                     - us-gov-2
                     type: string
-                required:
-                - cloud_region
                 type: object
               falconSecret:
                 default:

@@ -137,6 +137,12 @@ type FalconContainerInjectorSpec struct {
 	// +kubebuilder:default={}
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="AITap AI-DR Configuration", order=15
 	AITap AITapSpec `json:"aitap,omitempty"`
+
+	// RuntimeClassName is the RuntimeClass used by the injector Deployment pods, e.g. for Kata Containers.
+	// The RuntimeClass must already exist in the cluster.
+	// +kubebuilder:validation:MaxLength=253
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Injector RuntimeClass Name",order=16
+	RuntimeClassName *string `json:"runtimeClassName,omitempty"`
 }
 
 type FalconContainerServiceAccount struct {

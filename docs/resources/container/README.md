@@ -89,6 +89,7 @@ spec:
 | injector.disableDefaultNamespaceInjection | (optional) If set to true, disables default Falcon Container injection at the namespace scope; namespaces requiring injection will need to be labeled as specified below                                                |
 | injector.disableDefaultPodInjection       | (optional) If set to true, disables default Falcon Container injection at the pod scope; pods requiring injection will need to be annotated as specified below                                                          |
 | injector.alternateMountPath               | (optional) Enable volume mounts at /falcon instead of /tmp for NVCF environment                                                                                                                                         |
+| injector.runtimeClassName                 | (optional) RuntimeClass for the injector Deployment pods (e.g. for Kata Containers); the RuntimeClass must already exist in the cluster                                                                                 |
 
 #### Falcon Sensor Settings
 | Spec                      | Description                                                                                                                                                                                        |
@@ -343,6 +344,31 @@ If `injector.disableDefaultPodInjection` is set to `true`, then sensor injection
 ```yaml
 sensor.falcon-system.crowdstrike.com/injection=enabled
 ```
+
+### Injector RuntimeClass
+
+To run the injector Deployment pods with a specific container runtime (e.g. Kata Containers), set `injector.runtimeClassName` to the name of an existing RuntimeClass. The operator does not create the RuntimeClass; injector pods will not be admitted until it exists.
+
+Configure the RuntimeClass:
+```yaml
+apiVersion: falcon.crowdstrike.com/v1alpha1
+kind: FalconContainer
+metadata:
+  name: falcon-container-sensor
+spec:
+  falcon_api:
+    client_id: <FALCON_API_CLIENT_ID>
+    client_secret: <FALCON_API_CLIENT_SECRET>
+  injector:
+    runtimeClassName: kata-clh
+```
+
+Verify:
+```sh
+kubectl get runtimeclass kata-clh
+kubectl get pods -n falcon-system -l crowdstrike.com/component=container_sensor -o custom-columns='NAME:.metadata.name,RUNTIME_CLASS:.spec.runtimeClassName,STATUS:.status.phase'
+```
+Expected output: the RuntimeClass exists, and every injector pod shows `kata-clh` in the `RUNTIME_CLASS` column with a `Running` status.
 
 ### Auto Proxy Configuration
 

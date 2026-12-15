@@ -185,6 +185,7 @@ func SideCarDeployment(name string, namespace string, component string, imageUri
 					},
 					InitContainers:     initContainers,
 					ServiceAccountName: common.SidecarServiceAccountName,
+					RuntimeClassName:   falconContainer.Spec.Injector.RuntimeClassName,
 					Containers: []corev1.Container{
 						{
 							Name:            "falcon-sensor",

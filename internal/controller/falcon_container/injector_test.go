@@ -5,12 +5,16 @@ import (
 	"testing"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
+	"github.com/crowdstrike/falcon-operator/internal/controller/assets"
+	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -211,6 +215,71 @@ func TestReconcileInjectorTLSSecretLogic(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestReconcileDeploymentRuntimeClassName(t *testing.T) {
+	ctx := context.Background()
+	log := zap.New(zap.UseDevMode(true))
+
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, appsv1.AddToScheme(scheme))
+	require.NoError(t, falconv1alpha1.AddToScheme(scheme))
+
+	kata := "kata-clh"
+	gvisor := "gvisor"
+
+	testCases := []struct {
+		name     string
+		existing *string
+		desired  *string
+	}{
+		{name: "sets runtimeClassName on existing deployment", existing: nil, desired: &kata},
+		{name: "changes runtimeClassName on existing deployment", existing: &kata, desired: &gvisor},
+		{name: "removes runtimeClassName from existing deployment", existing: &kata, desired: nil},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			image := "example.com/falcon-sensor:test"
+			port := int32(4433)
+			replicas := int32(2)
+			falconContainer := &falconv1alpha1.FalconContainer{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-falcon-container"},
+				Spec: falconv1alpha1.FalconContainerSpec{
+					InstallNamespace: "test-namespace",
+					Image:            &image,
+					Injector: falconv1alpha1.FalconContainerInjectorSpec{
+						ListenPort:       &port,
+						Replicas:         &replicas,
+						RuntimeClassName: tc.existing,
+					},
+				},
+			}
+
+			existingDeployment := assets.SideCarDeployment(injectorName, falconContainer.Spec.InstallNamespace, common.FalconSidecarSensor, image, falconContainer)
+
+			fakeClient := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(falconContainer, existingDeployment).
+				WithStatusSubresource(falconContainer).
+				Build()
+
+			reconciler := &FalconContainerReconciler{
+				Client: fakeClient,
+				Reader: fakeClient,
+				Scheme: scheme,
+			}
+
+			falconContainer.Spec.Injector.RuntimeClassName = tc.desired
+			_, err := reconciler.reconcileDeployment(ctx, log, falconContainer)
+			require.NoError(t, err)
+
+			got := &appsv1.Deployment{}
+			require.NoError(t, fakeClient.Get(ctx, types.NamespacedName{Name: injectorName, Namespace: falconContainer.Spec.InstallNamespace}, got))
+			assert.Equal(t, tc.desired, got.Spec.Template.Spec.RuntimeClassName)
+		})
+	}
 }
 
 func TestReconcileInjectorTLSSecretIntegrationScenarios(t *testing.T) {

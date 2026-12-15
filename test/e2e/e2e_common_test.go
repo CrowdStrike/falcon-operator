@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
@@ -169,6 +170,74 @@ func validateAITapSecrets() {
 	output, err = utils.Run(cmd)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	ExpectWithOffset(1, string(output)).To(Equal("falcon-aitap-aidr-secret"))
+}
+
+// runtimeHandlerOnAllNodes returns a named runtime handler advertised by every node, preferring runc,
+// or an empty string if none is. Nodes running Docker via cri-dockerd advertise no handlers and reject
+// any pod that sets runtimeClassName.
+func runtimeHandlerOnAllNodes() string {
+	cmd := exec.Command("kubectl", "get", "nodes", "-o",
+		`jsonpath={range .items[*]}{range .status.runtimeHandlers[*]}{.name}{" "}{end}{"\n"}{end}`)
+	output, err := utils.Run(cmd)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+	var common []string
+	for i, line := range strings.Split(strings.TrimSuffix(string(output), "\n"), "\n") {
+		handlers := strings.Fields(line)
+		if i == 0 {
+			common = handlers
+			continue
+		}
+		common = slices.DeleteFunc(common, func(h string) bool { return !slices.Contains(handlers, h) })
+	}
+	if slices.Contains(common, "runc") {
+		return "runc"
+	}
+	if len(common) > 0 {
+		return common[0]
+	}
+	return ""
+}
+
+// createRuntimeClass creates a RuntimeClass backed by an existing runtime handler so pods referencing it
+// can run on clusters without alternative runtimes such as Kata Containers installed
+func createRuntimeClass(name, handler string) {
+	By(fmt.Sprintf("creating RuntimeClass %s with handler %s", name, handler))
+	manifest := fmt.Sprintf("apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata:\n  name: %s\nhandler: %s\n", name, handler)
+	cmd := exec.Command("kubectl", "apply", "-f", "-")
+	cmd.Stdin = strings.NewReader(manifest)
+	_, err := utils.Run(cmd)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+}
+
+func deleteRuntimeClass(name string) {
+	By(fmt.Sprintf("deleting RuntimeClass %s", name))
+	cmd := exec.Command("kubectl", "delete", "runtimeclass", name, "--ignore-not-found=true")
+	_, err := utils.Run(cmd)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+}
+
+func (cr crConfig) validateInjectorRuntimeClass(expected string) {
+	By(fmt.Sprintf("validating injector Deployment runtimeClassName is %s", expected))
+	cmd := exec.Command("kubectl", "get", "deployment", "falcon-sidecar-injector", "-n", cr.namespace,
+		"-o", "jsonpath={.spec.template.spec.runtimeClassName}")
+	output, err := utils.Run(cmd)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	ExpectWithOffset(1, string(output)).To(Equal(expected))
+
+	By(fmt.Sprintf("validating running injector pods use RuntimeClass %s", expected))
+	validatePods := func(g Gomega) {
+		cmd := exec.Command("kubectl", "get", "pods", "-n", cr.namespace,
+			"-l", fmt.Sprintf("crowdstrike.com/component=%s", cr.componentName),
+			"--field-selector=status.phase=Running",
+			"-o", "jsonpath={.items[*].spec.runtimeClassName}")
+		output, err := utils.Run(cmd)
+		g.Expect(err).NotTo(HaveOccurred())
+		runtimeClasses := strings.Fields(string(output))
+		g.Expect(runtimeClasses).NotTo(BeEmpty())
+		g.Expect(runtimeClasses).To(HaveEach(Equal(expected)))
+	}
+	EventuallyWithOffset(1, validatePods, defaultTimeout, defaultPollPeriod).Should(Succeed())
 }
 
 func (c crConfig) validateInitContainerReadOnlyRootFilesystem() {
