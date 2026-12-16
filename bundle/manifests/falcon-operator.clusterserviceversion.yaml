@@ -170,7 +170,7 @@ metadata:
     operatorframework.io/arch.arm64: supported
     operatorframework.io/arch.s390x: supported
     operatorframework.io/os.linux: supported
-  name: falcon-operator.v1.13.0
+  name: falcon-operator.v1.17.0-container-rtc.1
   namespace: placeholder
 spec:
   apiservicedefinitions: {}
@@ -2453,7 +2453,7 @@ spec:
                   value: falcon-operator
                 - name: OPERATOR_MANIFEST
                   value: 1.13.0
-                image: quay.io/crowdstrike/falcon-operator:1.13.0
+                image: quay.io/crowdstrike/falcon-operator:1.17.0-container-rtc.1
                 livenessProbe:
                   httpGet:
                     path: /healthz
@@ -2551,4 +2551,4 @@ spec:
   skips:
   - falcon-operator.v1.3.0
   - falcon-operator.v1.12.0
-  version: 1.13.0
+  version: 1.17.0-container-rtc.1

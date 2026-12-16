@@ -10612,7 +10612,7 @@ spec:
           value: falcon-operator
         - name: OPERATOR_MANIFEST
           value: 1.13.0
-        image: quay.io/crowdstrike/falcon-operator:1.13.0
+        image: quay.io/crowdstrike/falcon-operator:1.17.0-container-rtc.1
         livenessProbe:
           httpGet:
             path: /healthz
