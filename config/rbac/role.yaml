@@ -8,6 +8,7 @@ rules:
   - ""
   resources:
   - configmaps
+  - resourcequotas
   verbs:
   - create
   - delete
@@ -36,7 +37,6 @@ rules:
   resources:
   - deployments
   - namespaces
-  - resourcequotas
   - secrets
   - serviceaccounts
   - services
@@ -120,6 +120,18 @@ rules:
   - list
   - watch
 - apiGroups:
+  - cert-manager.io
+  resources:
+  - certificates
+  - issuers
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
   - coordination.k8s.io
   resources:
   - leases
@@ -142,6 +154,7 @@ rules:
   - falcon.crowdstrike.com
   resources:
   - falconadmissions
+  - falconclusterguards
   - falconcontainers
   - falcondeployments
   - falconimageanalyzers
@@ -158,6 +171,7 @@ rules:
   - falcon.crowdstrike.com
   resources:
   - falconadmissions/finalizers
+  - falconclusterguards/finalizers
   - falcondeployments/finalizers
   - falconimageanalyzers/finalizers
   - falconnodesensors/finalizers
@@ -167,6 +181,7 @@ rules:
   - falcon.crowdstrike.com
   resources:
   - falconadmissions/status
+  - falconclusterguards/status
   - falconcontainers/finalizers
   - falconcontainers/status
   - falcondeployments/status
@@ -176,6 +191,17 @@ rules:
   - get
   - patch
   - update
+- apiGroups:
+  - falcon.crowdstrike.com
+  resources:
+  - installguardowners
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
 - apiGroups:
   - gateway.networking.k8s.io
   resources:
