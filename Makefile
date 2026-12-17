@@ -128,6 +128,15 @@ vet: ## Run go vet against code.
 test: manifests generate fmt vet envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v /test/) -coverprofile cover.out
 
+.PHONY: scripts-venv
+scripts-venv: ## Set up scripts/.venv for migration scripts (python3.12 -m venv + requirements.txt).
+	python3.12 -m venv scripts/.venv
+	scripts/.venv/bin/pip install --quiet -r scripts/migration/requirements.txt
+
+.PHONY: test-migration
+test-migration: ## Run migration script tests.
+	scripts/.venv/bin/pytest scripts/migration/test_migrate_to_clusterguard.py -v
+
 ##@ Testing
 
 # Utilize Kind or modify the e2e tests to load the image locally, enabling compatibility with other vendors.
