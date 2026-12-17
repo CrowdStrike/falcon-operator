@@ -216,6 +216,24 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 	- $(CONTAINER_TOOL) buildx rm project-v3-builder
 	rm Dockerfile.cross
 
+.PHONY: docker-build-multiarch
+docker-build-multiarch: ## Build multiarch docker image and save as OCI tar
+	sed -e '1 s/\(^FROM\)/FROM --platform=\$$\{BUILDPLATFORM\}/; t' -e ' 1,// s//FROM --platform=\$$\{BUILDPLATFORM\}/' Dockerfile > Dockerfile.cross
+	$(CONTAINER_TOOL) buildx build --platform=$(PLATFORMS) --output type=oci,dest=./falcon-operator.tar $(CONTAINER_BUILD_ARGS) --provenance=false --tag ${IMG} -f Dockerfile.cross .
+	rm Dockerfile.cross
+
+.PHONY: docker-build-all-arch
+docker-build-all-arch: ## Build docker image for each arch separately and save as loadable tars (e.g. falcon-operator-amd64.tar)
+	sed -e '1 s/\(^FROM\)/FROM --platform=\$$\{BUILDPLATFORM\}/; t' -e ' 1,// s//FROM --platform=\$$\{BUILDPLATFORM\}/' Dockerfile > Dockerfile.cross
+	for platform in $$(echo $(PLATFORMS) | tr ',' ' '); do \
+		arch=$$(echo $$platform | cut -d/ -f2); \
+		$(CONTAINER_TOOL) buildx build --platform=$$platform \
+			--output type=docker,dest=./falcon-operator-$$arch.tar \
+			$(CONTAINER_BUILD_ARGS) --provenance=false --tag ${IMG} \
+			-f Dockerfile.cross .; \
+	done
+	rm Dockerfile.cross
+
 ##@ Deployment
 
 ifndef ignore-not-found
@@ -448,6 +466,13 @@ helm-build: kubebuilder
 			 s/\{\{- if \.Values\.rbac\.namespaced \}\}\n  namespace: \{\{ \.Release\.Namespace \}\}\n\{\{- end \}\}\n//g' \
 			$$f; \
 	done
+	@# Update manager image tag in values.yaml from the deploy manifest
+	@TAG=$$(grep -m1 'image: ' deploy/falcon-operator.yaml | awk -F: '{print $$NF}'); \
+	perl -i -pe "s|^(    tag: ).*|\$${1}\"$$TAG\"|" $(HELM_CHART_DIR)/values.yaml
+
+.PHONY: helm-package
+helm-package: ## Package the Helm chart into a .tgz archive in the current directory.
+	$(HELM) package $(HELM_CHART_DIR)
 
 .PHONY: install-helm
 install-helm: $(LOCALBIN) ## Install Helm (version specified by HELM_VERSION, or latest if unset).

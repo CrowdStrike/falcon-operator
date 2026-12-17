@@ -27,6 +27,9 @@ testbin/*
 /deploy/parts/crd-*.yaml
 .tool-versions
 Dockerfile.cross
+falcon-operator*.tar
 
 # Generated Helm chart
+# Uncomment before release
 helm-charts/
+*.tgz
