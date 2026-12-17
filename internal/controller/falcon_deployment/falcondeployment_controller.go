@@ -12,16 +12,22 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"dario.cat/mergo"
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
+	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/falcon-operator/version"
 	"github.com/go-logr/logr"
 )
+
+const clusterGuardReadyCondition = "FalconClusterGuardReady"
 
 // FalconDeploymentReconciler reconciles a FalconDeployment object
 type FalconDeploymentReconciler struct {
@@ -131,6 +137,23 @@ func (r *FalconDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, err
 	}
 
+	// Safe to create right away: the FalconClusterGuard controller waits for legacy resources deleted above.
+	conflict, err := r.reconcileClusterGuard(ctx, req, log, falconDeployment)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	if conflict != "" {
+		log.Info("Not managing FalconClusterGuard", "reason", conflict)
+		if err := r.statusUpdate(ctx, req, log, falconDeployment, clusterGuardReadyCondition,
+			metav1.ConditionFalse, falconv1alpha1.ReasonConflict, conflict); err != nil {
+			return ctrl.Result{}, err
+		}
+		// The FalconClusterGuard watch requeues this FalconDeployment once the conflicting resource changes.
+		return ctrl.Result{}, r.statusUpdate(ctx, req, log, falconDeployment, falconv1alpha1.ConditionSuccess,
+			metav1.ConditionFalse, falconv1alpha1.ReasonConflict, conflict)
+	}
+
 	err = r.statusUpdate(ctx, req, log, falconDeployment, falconv1alpha1.ConditionSuccess,
 		metav1.ConditionTrue,
 		falconv1alpha1.ReasonInstallSucceeded,
@@ -147,7 +170,24 @@ func (r *FalconDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&falconv1alpha1.FalconContainer{}).
 		Owns(&falconv1alpha1.FalconImageAnalyzer{}).
 		Owns(&falconv1alpha1.FalconNodeSensor{}).
+		// Every FalconDeployment is enqueued, not just the owner, so one blocked by an unowned
+		// FalconClusterGuard retries once that FalconClusterGuard is deleted.
+		Watches(&falconv1alpha1.FalconClusterGuard{}, handler.EnqueueRequestsFromMapFunc(r.allFalconDeployments)).
 		Complete(r)
+}
+
+func (r *FalconDeploymentReconciler) allFalconDeployments(ctx context.Context, _ client.Object) []reconcile.Request {
+	var deployments falconv1alpha1.FalconDeploymentList
+	if err := r.List(ctx, &deployments); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to list FalconDeployments")
+		return nil
+	}
+
+	requests := make([]reconcile.Request, 0, len(deployments.Items))
+	for _, deployment := range deployments.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&deployment)})
+	}
+	return requests
 }
 
 func (r *FalconDeploymentReconciler) reconcileAdmissionController(ctx context.Context, log logr.Logger, falconDeployment *falconv1alpha1.FalconDeployment) error {
@@ -275,9 +315,33 @@ func (r *FalconDeploymentReconciler) reconcileNodeSensor(ctx context.Context, lo
 			log.Error(err, "Failed to get FalconNodeSensor resource")
 			return err
 		}
+		if err := r.disableNodeCleanup(ctx, log, falconDeployment, existingNodeSensor); err != nil {
+			return err
+		}
 		return r.delete(ctx, log, falconDeployment, existingNodeSensor)
 	}
 
+	return nil
+}
+
+// disableNodeCleanup copies disableCleanup: true from the FalconDeployment to a FalconNodeSensor before it is deleted
+// during a FalconClusterGuard migration, since its finalizer reads only its own spec. This keeps the agent ID for the
+// FalconClusterGuard node sensor. It never sets false.
+func (r *FalconDeploymentReconciler) disableNodeCleanup(ctx context.Context, log logr.Logger, falconDeployment *falconv1alpha1.FalconDeployment, nodeSensor *falconv1alpha1.FalconNodeSensor) error {
+	if !ptr.Deref(falconDeployment.Spec.DeployClusterGuard, false) {
+		return nil
+	}
+	disable := falconDeployment.Spec.FalconNodeSensor.Node.NodeCleanup
+	if disable == nil || !*disable || ptr.Deref(nodeSensor.Spec.Node.NodeCleanup, false) {
+		return nil
+	}
+
+	patched := nodeSensor.DeepCopy()
+	patched.Spec.Node.NodeCleanup = ptr.To(true)
+	log.Info(fmt.Sprintf("Disabling node cleanup on FalconNodeSensor %s before deleting it", nodeSensor.Name))
+	if err := r.Client.Patch(ctx, patched, client.MergeFrom(nodeSensor)); err != nil {
+		return fmt.Errorf("unable to disable node cleanup on FalconNodeSensor %s: %w", nodeSensor.Name, err)
+	}
 	return nil
 }
 
@@ -354,7 +418,6 @@ func (r *FalconDeploymentReconciler) reconcileContainerSensor(ctx context.Contex
 	if err := r.Client.List(ctx, &containerSensorList); err != nil {
 		return fmt.Errorf("unable to get FalconContainerList: %s", err)
 	}
-
 	if len(containerSensorList.Items) != 0 {
 		existingContainerSensor.ObjectMeta = metav1.ObjectMeta{
 			Name:      "falcon-container-sensor",
@@ -412,6 +475,115 @@ func (r *FalconDeploymentReconciler) reconcileContainerSensor(ctx context.Contex
 	return nil
 }
 
+// reconcileClusterGuard manages only the FalconClusterGuard this FalconDeployment created, and returns
+// a conflict message when it would need to create one while another exists.
+func (r *FalconDeploymentReconciler) reconcileClusterGuard(ctx context.Context, req ctrl.Request, log logr.Logger, falconDeployment *falconv1alpha1.FalconDeployment) (string, error) {
+	var clusterGuardList falconv1alpha1.FalconClusterGuardList
+	if err := r.List(ctx, &clusterGuardList); err != nil {
+		return "", fmt.Errorf("unable to list FalconClusterGuards: %w", err)
+	}
+
+	var existingClusterGuard, otherClusterGuard *falconv1alpha1.FalconClusterGuard
+	for i := range clusterGuardList.Items {
+		if metav1.IsControlledBy(&clusterGuardList.Items[i], falconDeployment) {
+			existingClusterGuard = &clusterGuardList.Items[i]
+		} else if otherClusterGuard == nil {
+			otherClusterGuard = &clusterGuardList.Items[i]
+		}
+	}
+
+	if !*falconDeployment.Spec.DeployClusterGuard {
+		if existingClusterGuard == nil {
+			return "", r.clearClusterGuardConflict(ctx, req, log, falconDeployment)
+		}
+
+		log.Info("Deleting FalconClusterGuard", "name", existingClusterGuard.Name)
+		if err := r.Delete(ctx, existingClusterGuard); err != nil && !apierrors.IsNotFound(err) {
+			return "", fmt.Errorf("cannot delete FalconClusterGuard %s: %v", existingClusterGuard.Name, err)
+		}
+		return "", r.statusUpdate(ctx, req, log, falconDeployment, clusterGuardReadyCondition,
+			metav1.ConditionTrue, "Deleted", fmt.Sprintf("Successfully deleted FalconClusterGuard %s", existingClusterGuard.Name))
+	}
+
+	if existingClusterGuard == nil && otherClusterGuard != nil {
+		return clusterGuardConflict(otherClusterGuard.Name), nil
+	}
+
+	newClusterGuard := &falconv1alpha1.FalconClusterGuard{}
+	newClusterGuard.SetFalconAPISpec(falconDeployment.Spec.FalconAPI.DeepCopy())
+	newClusterGuard.Spec.FalconSecret = falconDeployment.Spec.FalconSecret
+	newClusterGuard.ObjectMeta = metav1.ObjectMeta{Name: common.FalconClusterGuard}
+
+	if err := mergo.Merge(&newClusterGuard.Spec, falconDeployment.Spec.FalconClusterGuard, mergo.WithOverride); err != nil {
+		return "", fmt.Errorf("unable to merge specs for FalconClusterGuard: %v", err)
+	}
+
+	if existingClusterGuard == nil {
+		if err := ctrl.SetControllerReference(falconDeployment, newClusterGuard, r.Scheme); err != nil {
+			return "", fmt.Errorf("unable to set controller reference for %s: %v", newClusterGuard.Name, err)
+		}
+
+		log.Info("Creating FalconClusterGuard", "name", newClusterGuard.Name)
+		if err := r.Create(ctx, newClusterGuard); err != nil {
+			// Created by someone else since the cache was last synced.
+			if apierrors.IsAlreadyExists(err) {
+				return clusterGuardConflict(newClusterGuard.Name), nil
+			}
+			return "", fmt.Errorf("failed to create FalconClusterGuard %s: %v", newClusterGuard.Name, err)
+		}
+
+		return "", r.statusUpdate(ctx, req, log, falconDeployment, clusterGuardReadyCondition,
+			metav1.ConditionTrue, "Created", fmt.Sprintf("Successfully created FalconClusterGuard %s", newClusterGuard.Name))
+	}
+
+	// Semantic treats the server-defaulted empty slices and the merged nil ones as equal.
+	if !equality.Semantic.DeepEqual(newClusterGuard.Spec, existingClusterGuard.Spec) {
+		log.Info("Updating FalconClusterGuard", "name", existingClusterGuard.Name)
+		// Re-read on every attempt and replace only the spec, so metadata the FalconClusterGuard controller wrote in
+		// between, such as its finalizer, is kept.
+		err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			latest := &falconv1alpha1.FalconClusterGuard{}
+			if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(existingClusterGuard), latest); err != nil {
+				return err
+			}
+			latest.Spec = newClusterGuard.Spec
+			return r.Update(ctx, latest)
+		})
+		if err != nil {
+			return "", fmt.Errorf("cannot update FalconClusterGuard %s: %v", existingClusterGuard.Name, err)
+		}
+		return "", r.statusUpdate(ctx, req, log, falconDeployment, clusterGuardReadyCondition,
+			metav1.ConditionTrue, "Updated", fmt.Sprintf("Successfully updated FalconClusterGuard %s", existingClusterGuard.Name))
+	}
+
+	return "", nil
+}
+
+func clusterGuardConflict(name string) string {
+	return fmt.Sprintf("FalconClusterGuard %s already exists and is not managed by this FalconDeployment; "+
+		"delete it or set deployClusterGuard to false", name)
+}
+
+// clearClusterGuardConflict removes a conflict condition left over from when deployClusterGuard was true.
+func (r *FalconDeploymentReconciler) clearClusterGuardConflict(ctx context.Context, req ctrl.Request, log logr.Logger, falconDeployment *falconv1alpha1.FalconDeployment) error {
+	condition := meta.FindStatusCondition(falconDeployment.Status.Conditions, clusterGuardReadyCondition)
+	if condition == nil || condition.Reason != falconv1alpha1.ReasonConflict {
+		return nil
+	}
+
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := r.Get(ctx, req.NamespacedName, falconDeployment); err != nil {
+			return err
+		}
+		meta.RemoveStatusCondition(&falconDeployment.Status.Conditions, clusterGuardReadyCondition)
+		return r.Status().Update(ctx, falconDeployment)
+	})
+	if err != nil {
+		log.Error(err, "Failed to update FalconDeployment status")
+	}
+	return err
+}
+
 func (r *FalconDeploymentReconciler) statusUpdate(ctx context.Context, req ctrl.Request, log logr.Logger, falconDeployment *falconv1alpha1.FalconDeployment, condType string, status metav1.ConditionStatus, reason string, message string) error {
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		err := r.Get(ctx, req.NamespacedName, falconDeployment)
@@ -458,6 +630,9 @@ func (r *FalconDeploymentReconciler) create(ctx context.Context, log logr.Logger
 		}
 
 		err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			if err := r.Get(ctx, client.ObjectKeyFromObject(falconDeployment), falconDeployment); err != nil {
+				return err
+			}
 			meta.SetStatusCondition(&falconDeployment.Status.Conditions, metav1.Condition{
 				Type:    fmt.Sprintf("%sReady", strings.ToUpper(gvk.Kind[:1])+gvk.Kind[1:]),
 				Status:  metav1.ConditionTrue,
@@ -481,7 +656,15 @@ func (r *FalconDeploymentReconciler) update(ctx context.Context, log logr.Logger
 		namespace := t.GetNamespace()
 		gvk := t.GetObjectKind().GroupVersionKind()
 		log.Info(fmt.Sprintf("Updating %s %s in namespace %s", gvk.Kind, name, namespace))
-		err := r.Client.Update(ctx, t)
+		err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			// Re-fetch to get the latest ResourceVersion; keep the spec already set on t.
+			current := t.DeepCopyObject().(client.Object)
+			if fetchErr := r.Client.Get(ctx, client.ObjectKeyFromObject(t), current); fetchErr != nil {
+				return fetchErr
+			}
+			t.SetResourceVersion(current.GetResourceVersion())
+			return r.Client.Update(ctx, t)
+		})
 		if err != nil {
 			if apierrors.IsNotFound(err) {
 				log.Info(fmt.Sprintf("%s %s does not exist in namespace %s", gvk.Kind, name, namespace))
@@ -490,6 +673,9 @@ func (r *FalconDeploymentReconciler) update(ctx context.Context, log logr.Logger
 		}
 
 		err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			if err := r.Get(ctx, client.ObjectKeyFromObject(falconDeployment), falconDeployment); err != nil {
+				return err
+			}
 			meta.SetStatusCondition(&falconDeployment.Status.Conditions, metav1.Condition{
 				Type:    fmt.Sprintf("%sReady", strings.ToUpper(gvk.Kind[:1])+gvk.Kind[1:]),
 				Status:  metav1.ConditionTrue,
@@ -522,6 +708,9 @@ func (r *FalconDeploymentReconciler) delete(ctx context.Context, log logr.Logger
 		}
 
 		err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			if err := r.Get(ctx, client.ObjectKeyFromObject(falconDeployment), falconDeployment); err != nil {
+				return err
+			}
 			meta.SetStatusCondition(&falconDeployment.Status.Conditions, metav1.Condition{
 				Type:    fmt.Sprintf("%sReady", strings.ToUpper(gvk.Kind[:1])+gvk.Kind[1:]),
 				Status:  metav1.ConditionTrue,
