@@ -22,11 +22,12 @@ The CrowdStrike Falcon Operator is designed to streamline the deployment and use
 
 | Custom Resource                                       | Description                                                      |
 | :--------                                             | :------------                                                    |
+| [FalconClusterGuard](https://github.com/CrowdStrike/falcon-operator/tree/main/docs/resources/clusterguard/README.md) | Manages installation of Falcon Cluster Guard on the cluster, combining the Cluster Guard Controller, Falcon Linux Sensor, and Falcon Image Analyzer |
 | [FalconAdmission](https://github.com/CrowdStrike/falcon-operator/tree/main/docs/resources/admission/README.md) | Manages installation of Falcon Admission Controller on the cluster |
 | [FalconImageAnalyzer](https://github.com/CrowdStrike/falcon-operator/tree/main/docs/resources/imageanalyzer/README.md) | Manages installation of Falcon Image Assessment at Runtime on the cluster |
 | [FalconContainer](https://github.com/CrowdStrike/falcon-operator/tree/main/docs/resources/container/README.md) | Manages installation of Falcon Container Sensor on the cluster   |
 | [FalconNodeSensor](https://github.com/CrowdStrike/falcon-operator/tree/main/docs/resources/node/README.md)     | Manages installation of Falcon Linux Sensor on the cluster nodes |
-| [FalconDeployment](https://github.com/CrowdStrike/falcon-operator/tree/main/docs/resources/falcondeployment/README.md)       | Deploys FalconAdmission, FalconImageAnalyzer, FalconContainer, and FalconNodeSensor CRs from a single manifest |
+| [FalconDeployment](https://github.com/CrowdStrike/falcon-operator/tree/main/docs/resources/falcondeployment/README.md)       | Deploys FalconClusterGuard, FalconAdmission, FalconImageAnalyzer, FalconContainer, and FalconNodeSensor CRs from a single manifest |
 
 
 ## Installation and Deployment
