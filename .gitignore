@@ -33,3 +33,8 @@ falcon-operator*.tar
 # Uncomment before release
 helm-charts/
 *.tgz
+
+# Python artifacts from hack/ migration script and tests
+.venv/
+__pycache__/
+.pytest_cache/
