@@ -423,7 +423,10 @@ HELM_CLUSTERROLE_TEMPLATES = \
 	$(HELM_CHART_DIR)/templates/rbac/image-controller-role.yaml \
 	$(HELM_CHART_DIR)/templates/rbac/manager-role.yaml \
 	$(HELM_CHART_DIR)/templates/rbac/manager-rolebinding.yaml \
-	$(HELM_CHART_DIR)/templates/rbac/node-sensor-role.yaml
+	$(HELM_CHART_DIR)/templates/rbac/node-sensor-role.yaml \
+	$(HELM_CHART_DIR)/templates/rbac/falcon-clusterguard-resource-reader.yaml \
+	$(HELM_CHART_DIR)/templates/rbac/falcon-sensor-access-role.yaml \
+	$(HELM_CHART_DIR)/templates/rbac/falcon-image-analyzer-role.yaml
 
 .PHONY: helm-build
 helm-build: kubebuilder
@@ -432,6 +435,9 @@ helm-build: kubebuilder
 	rm -rf $(HELM_CHART_DIR)/templates/prometheus $(HELM_CHART_DIR)/templates/network-policy
 	rm -f $(HELM_CHART_DIR)/templates/rbac/falcon-FalconDeployment-editor-role.yaml
 	rm -f $(HELM_CHART_DIR)/templates/rbac/falcon-FalconDeployment-viewer-role.yaml
+	rm -f $(HELM_CHART_DIR)/templates/rbac/falcon-falconclusterguard-admin-role.yaml
+	rm -f $(HELM_CHART_DIR)/templates/rbac/falcon-falconclusterguard-editor-role.yaml
+	rm -f $(HELM_CHART_DIR)/templates/rbac/falcon-falconclusterguard-viewer-role.yaml
 	rm -f .github/workflows/test-chart.yml
 	@# Strip rbac.namespaced kind/namespace toggles — keep ClusterRole/ClusterRoleBinding hardcoded
 	@for f in $(HELM_CLUSTERROLE_TEMPLATES); do \

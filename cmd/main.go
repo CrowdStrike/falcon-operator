@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"flag"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/pprof"
 	"os"
@@ -27,7 +28,6 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
@@ -35,17 +35,14 @@ import (
 
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	imagev1 "github.com/openshift/api/image/v1"
-	arv1 "k8s.io/api/admissionregistration/v1"
-	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
-	schedulingv1 "k8s.io/api/scheduling/v1"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	admissioncontroller "github.com/crowdstrike/falcon-operator/internal/controller/admission"
+	commonctrl "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/internal/controller/common/sensorversion"
+	clusterguardcontroller "github.com/crowdstrike/falcon-operator/internal/controller/falcon_clusterguard"
 	containercontroller "github.com/crowdstrike/falcon-operator/internal/controller/falcon_container"
 	falcondeployment "github.com/crowdstrike/falcon-operator/internal/controller/falcon_deployment"
 	imageanalyzercontroller "github.com/crowdstrike/falcon-operator/internal/controller/falcon_image_analyzer"
@@ -65,53 +62,13 @@ var (
 	scheme            = runtime.NewScheme()
 	setupLog          = ctrl.Log.WithName("setup")
 	environment       = "Kubernetes"
-	requiredCacheObjs = map[client.Object]cache.ByObject{
-		&falconv1alpha1.FalconAdmission{}:  {},
-		&falconv1alpha1.FalconNodeSensor{}: {},
-		&falconv1alpha1.FalconContainer{}:  {},
-		&falconv1alpha1.FalconDeployment{}: {},
-		&schedulingv1.PriorityClass{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconKernelSensor}),
-		},
-		&corev1.Service{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconProviderKey: common.FalconProviderValue}),
-		},
-		&corev1.ResourceQuota{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconAdmissionController}),
-		},
-		&appsv1.Deployment{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconProviderKey: common.FalconProviderValue}),
-		},
-		&corev1.ConfigMap{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconProviderKey: common.FalconProviderValue}),
-		},
-		&appsv1.DaemonSet{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconKernelSensor}),
-		},
-		&arv1.MutatingWebhookConfiguration{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconSidecarSensor}),
-		},
-		&arv1.ValidatingWebhookConfiguration{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconComponentKey: common.FalconAdmissionController}),
-		},
-		&corev1.Namespace{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "namespace"}),
-		},
-		&corev1.Secret{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "secret"}),
-		},
-		&rbacv1.ClusterRoleBinding{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "clusterrolebinding"}),
-		},
-		&corev1.ServiceAccount{}: {
-			Label: labels.SelectorFromSet(labels.Set{common.FalconInstanceNameKey: "serviceaccount"}),
-		},
-	}
+	requiredCacheObjs = commonctrl.CacheObjects()
 )
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(imagev1.AddToScheme(scheme))
+	utilruntime.Must(certv1.AddToScheme(scheme))
 
 	utilruntime.Must(falconv1alpha1.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
@@ -268,6 +225,18 @@ func main() {
 		// metricsServerOptions.KeyName = "tls.key"
 	}
 
+	certManager, err := isCertManagerInstalled(dc)
+	if err != nil {
+		setupLog.Error(err, "could not determine if cert-manager is installed")
+		os.Exit(1)
+	}
+	if certManager {
+		setupLog.Info("cert-manager installation found")
+		maps.Copy(requiredCacheObjs, commonctrl.CertManagerCacheObjects())
+	} else {
+		setupLog.Info("cert-manager installation not found")
+	}
+
 	options := ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsServerOptions,
@@ -285,17 +254,6 @@ func main() {
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)
-	}
-
-	certManager, err := isCertManagerInstalled(dc)
-	if err != nil {
-		setupLog.Error(err, "could not determine if cert-manager is installed")
-		os.Exit(1)
-	}
-	if certManager {
-		setupLog.Info("cert-manager installation found")
-	} else {
-		setupLog.Info("cert-manager installation not found")
 	}
 
 	ctx := ctrl.SetupSignalHandler()
@@ -343,6 +301,16 @@ func main() {
 		Scheme: mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "FalconDeployment")
+		os.Exit(1)
+	}
+	if err = (&clusterguardcontroller.FalconClusterGuardReconciler{
+		Client:               mgr.GetClient(),
+		Reader:               mgr.GetAPIReader(),
+		RuntimeScheme:        mgr.GetScheme(),
+		OpenShift:            openShift,
+		CertManagerInstalled: certManager,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "FalconClusterGuard")
 		os.Exit(1)
 	}
 	// +kubebuilder:scaffold:builder
