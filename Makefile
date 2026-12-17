@@ -392,10 +392,15 @@ catalog-build: opm ## Build a catalog image.
 catalog-push: ## Push a catalog image.
 	$(MAKE) docker-push IMG=$(CATALOG_IMG)
 
+# RELEASE-CHECK: the OpenShift manifest (config/non-olm-openshift, deploy/falcon-operator-openshift.yaml) is for
+# testing FCG on OpenShift without OLM. Decide whether to keep it after the initial release; if kept, add it to the
+# release upload in .github/workflows/release.yml.
 .PHONY: non-olm
-non-olm: kustomize ## Generate non-olm deployment manifest
+non-olm: kustomize ## Generate non-olm deployment manifests
+	cd config/manager && $(KUSTOMIZE) edit set image controller=$(IMG)
 	$(KUSTOMIZE) build config/non-olm -o deploy/falcon-operator.yaml
-	perl -pi -e 's/FALCON_OPERATOR_MANIFEST_PLACEHOLDER/$(VERSION)/g' deploy/falcon-operator.yaml
+	$(KUSTOMIZE) build config/non-olm-openshift -o deploy/falcon-operator-openshift.yaml
+	perl -pi -e 's/FALCON_OPERATOR_MANIFEST_PLACEHOLDER/$(VERSION)/g' deploy/falcon-operator.yaml deploy/falcon-operator-openshift.yaml
 
 .PHONY: bundle-openshift
 bundle-openshift: manifests kustomize operator-sdk ## Generate OpenShift bundle with certification requirements
