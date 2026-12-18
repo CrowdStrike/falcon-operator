@@ -1,6 +1,0 @@
-# The restricted-v2 SCC assigns the fsGroup from the namespace range and rejects 65534.
-- op: remove
-  path: /spec/template/spec/securityContext/fsGroup
-- op: add
-  path: /spec/template/spec/containers/0/args/-
-  value: --openshift
