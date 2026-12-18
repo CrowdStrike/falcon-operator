@@ -273,7 +273,6 @@ func TestMigrationScriptFieldCoverage(t *testing.T) {
 				"terminationGracePeriod",
 				"tolerations",
 				"updateStrategy",
-				"version",
 			},
 		},
 		{

@@ -373,7 +373,9 @@ spec:
           Defaults to true.
         displayName: Enable Node Sensor
         path: nodeSensor.enabled
-      - description: Enables the guardian proxy sidecar on the node sensor DaemonSet.
+      - description: |-
+          Enables the Guardian Local Proxy. Exposes the proxy port on the node sensor container and creates the
+          node-local falcon-proxy Service.
         displayName: Enable Guardian Proxy
         path: nodeSensor.guardian.proxy.enabled
       - description: Allow pushing to docker registries over HTTPS with failed TLS
@@ -425,7 +427,7 @@ spec:
         displayName: Auto Discover Registry Credentials
         path: imageAnalyzer.registryConfig.autoDiscoverCredentials
       - description: |-
-          Port on which the guardian proxy listens. Required when the guardian proxy is enabled.
+          Container port for the proxy. Required when the Guardian Local Proxy is enabled.
           Must be in the range 40000-49512, matching the port range accepted by the Falcon console.
         displayName: Guardian Proxy Port
         path: nodeSensor.guardian.proxy.port
@@ -464,8 +466,9 @@ spec:
       - description: Certificate validity duration in number of days.
         displayName: Falcon Image Analyzer TLS Certificate Expiration (days)
         path: imageAnalyzer.iarAgentService.certExpiration
-      - description: Name of the TLS secret to mount into the node sensor for the
-          guardian proxy.
+      - description: |-
+          Name of an optional Secret with CA certificate(s) for upstream TLS verification. The proxy runs without a
+          custom CA bundle when the Secret does not exist.
         displayName: Guardian Proxy TLS Secret Name
         path: nodeSensor.guardian.proxy.tlsSecretName
       - description: Value of the priority class to use for the DaemonSet. Requires
@@ -565,13 +568,15 @@ spec:
           is 60 seconds.
         displayName: Termination Grace Period
         path: nodeSensor.terminationGracePeriod
-      - description: Version of the sensor to be installed. The latest version will
-          be selected when this version specifier is missing.
-        displayName: Falcon Sensor Version
+      - description: |-
+          Version of the Falcon Cluster Guard image to install for all components (e.g. "7.33", "7.33.0", "7.33.0-1409").
+          When the image is discovered from the CrowdStrike registry, the newest tag in the internal.buildStage repository that
+          starts with this version is used; the newest tag is used when it is not set. Ignored when the image is not discovered.
+        displayName: Falcon Cluster Guard Version
         path: version
       - description: |-
-          ClusterName names the cluster in the Falcon console and is used by all deployed components.
-          Set it on unmanaged clusters. On managed clusters (e.g. EKS, GKE, AKS), the cluster name is resolved cloud-side.
+          ClusterName is the cluster name reported by every deployed component. The cluster name is usually discovered on
+          managed Kubernetes (e.g. EKS, GKE, AKS). Set it when it cannot be discovered, for example on self-hosted clusters.
         displayName: Cluster Name
         path: clusterName
       - description: ClusterGuardControllerConfig configures the controller deployed
@@ -659,7 +664,8 @@ spec:
         displayName: Node Cleanup Timeout
         path: nodeSensor.cleanupTimeout
       - description: |-
-          Disables the cleanup of the sensor through DaemonSet on the nodes.
+          Disables the cleanup of the sensor through DaemonSet on the nodes. The nodes keep their Agent ID (AID), so a node
+          sensor deployed to them again reuses it.
           Disabling might have unintended consequences for certain operations such as sensor downgrading.
         displayName: Disable Cleanup
         path: nodeSensor.disableCleanup
@@ -702,8 +708,7 @@ spec:
           Autopilot clusters, but can be set for any cluster.
         displayName: Priority Class
         path: nodeSensor.priorityClass
-      - description: Guardian configures the guardian proxy sidecar on the node sensor
-          DaemonSet.
+      - description: Guardian configures the Guardian Local Proxy on the node sensor.
         displayName: Guardian Proxy Configuration
         path: nodeSensor.guardian
       - description: Determines if Kubernetes resources are watched for cluster visibility.
@@ -1163,7 +1168,9 @@ spec:
           Defaults to true.
         displayName: Enable Node Sensor
         path: falconClusterGuard.nodeSensor.enabled
-      - description: Enables the guardian proxy sidecar on the node sensor DaemonSet.
+      - description: |-
+          Enables the Guardian Local Proxy. Exposes the proxy port on the node sensor container and creates the
+          node-local falcon-proxy Service.
         displayName: Enable Guardian Proxy
         path: falconClusterGuard.nodeSensor.guardian.proxy.enabled
       - description: Allow pushing to docker registries over HTTPS with failed TLS
@@ -1416,7 +1423,7 @@ spec:
         displayName: Auto Discover Registry Credentials
         path: falconClusterGuard.imageAnalyzer.registryConfig.autoDiscoverCredentials
       - description: |-
-          Port on which the guardian proxy listens. Required when the guardian proxy is enabled.
+          Container port for the proxy. Required when the Guardian Local Proxy is enabled.
           Must be in the range 40000-49512, matching the port range accepted by the Falcon console.
         displayName: Guardian Proxy Port
         path: falconClusterGuard.nodeSensor.guardian.proxy.port
@@ -1607,8 +1614,9 @@ spec:
       - description: Certificate validity duration in number of days.
         displayName: Falcon Image Analyzer TLS Certificate Expiration (days)
         path: falconClusterGuard.imageAnalyzer.iarAgentService.certExpiration
-      - description: Name of the TLS secret to mount into the node sensor for the
-          guardian proxy.
+      - description: |-
+          Name of an optional Secret with CA certificate(s) for upstream TLS verification. The proxy runs without a
+          custom CA bundle when the Secret does not exist.
         displayName: Guardian Proxy TLS Secret Name
         path: falconClusterGuard.nodeSensor.guardian.proxy.tlsSecretName
       - description: Value of the priority class to use for the DaemonSet. Requires
@@ -2026,13 +2034,15 @@ spec:
           is 60 seconds.
         displayName: Termination Grace Period
         path: falconClusterGuard.nodeSensor.terminationGracePeriod
-      - description: Version of the sensor to be installed. The latest version will
-          be selected when this version specifier is missing.
-        displayName: Falcon Sensor Version
+      - description: |-
+          Version of the Falcon Cluster Guard image to install for all components (e.g. "7.33", "7.33.0", "7.33.0-1409").
+          When the image is discovered from the CrowdStrike registry, the newest tag in the internal.buildStage repository that
+          starts with this version is used; the newest tag is used when it is not set. Ignored when the image is not discovered.
+        displayName: Falcon Cluster Guard Version
         path: falconClusterGuard.version
       - description: |-
-          ClusterName names the cluster in the Falcon console and is used by all deployed components.
-          Set it on unmanaged clusters. On managed clusters (e.g. EKS, GKE, AKS), the cluster name is resolved cloud-side.
+          ClusterName is the cluster name reported by every deployed component. The cluster name is usually discovered on
+          managed Kubernetes (e.g. EKS, GKE, AKS). Set it when it cannot be discovered, for example on self-hosted clusters.
         displayName: Cluster Name
         path: falconClusterGuard.clusterName
       - description: Set sensor trace level.
@@ -2162,7 +2172,8 @@ spec:
         displayName: Node Cleanup Timeout
         path: falconClusterGuard.nodeSensor.cleanupTimeout
       - description: |-
-          Disables the cleanup of the sensor through DaemonSet on the nodes.
+          Disables the cleanup of the sensor through DaemonSet on the nodes. The nodes keep their Agent ID (AID), so a node
+          sensor deployed to them again reuses it.
           Disabling might have unintended consequences for certain operations such as sensor downgrading.
         displayName: Disable Cleanup
         path: falconClusterGuard.nodeSensor.disableCleanup
@@ -2309,8 +2320,7 @@ spec:
       - description: Falcon Cluster Guard Configuration
         displayName: Falcon Cluster Guard Configuration
         path: falconClusterGuard
-      - description: Guardian configures the guardian proxy sidecar on the node sensor
-          DaemonSet.
+      - description: Guardian configures the Guardian Local Proxy on the node sensor.
         displayName: Guardian Proxy Configuration
         path: falconClusterGuard.nodeSensor.guardian
       - displayName: Injector replica count

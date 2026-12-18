@@ -1255,11 +1255,6 @@ func (in *FalconClusterGuardNodeSpec) DeepCopyInto(out *FalconClusterGuardNodeSp
 	out.SensorResources = in.SensorResources
 	in.GKE.DeepCopyInto(&out.GKE)
 	in.PriorityClass.DeepCopyInto(&out.PriorityClass)
-	if in.Version != nil {
-		in, out := &in.Version, &out.Version
-		*out = new(string)
-		**out = **in
-	}
 	in.Guardian.DeepCopyInto(&out.Guardian)
 	if in.DNSConfig != nil {
 		in, out := &in.DNSConfig, &out.DNSConfig
