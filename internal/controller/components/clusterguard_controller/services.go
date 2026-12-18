@@ -26,8 +26,6 @@ func (a *ClusterGuardController) webhookService() *corev1.Service {
 		a.cfg.InstallNamespace,
 		selector,
 		labels,
-		// RELEASE-CHECK: the falcon-clusterguard Helm chart leaves the webhook Service port unnamed; decide whether
-		// the operator should match it before release.
 		pkgcommon.FalconServiceHTTPSName,
 		"webhook-port",
 		pkgcommon.FalconServiceHTTPSPort,

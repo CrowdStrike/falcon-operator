@@ -3,6 +3,7 @@ package image_analyzer
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
@@ -15,7 +16,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"maps"
 )
 
 func (ia *ImageAnalyzer) reconcileTLSSecret(ctx context.Context) error {
@@ -101,8 +101,6 @@ func (ia *ImageAnalyzer) TLSCertificate() *certv1.Certificate {
 		days = 3650
 	}
 	name := pkgcommon.FCGImageAnalyzerTLSSecretName
-	// RELEASE-CHECK: KAC-to-IAR in cert-manager mode is untested. KAC may read ca.crt from this Secret, which
-	// cert-manager writes only when the issuer exposes its CA. Confirm with the KAC and IAR team what KAC reads.
 	return &certv1.Certificate{
 		TypeMeta: metav1.TypeMeta{APIVersion: certv1.SchemeGroupVersion.String(), Kind: certv1.CertificateKind},
 		ObjectMeta: metav1.ObjectMeta{

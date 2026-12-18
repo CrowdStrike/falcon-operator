@@ -107,7 +107,8 @@ type FalconClusterGuardNodeSpec struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec
 	ServiceAccount FalconClusterGuardNodeServiceAccount `json:"serviceAccount,omitempty"`
 
-	// Disables the cleanup of the sensor through DaemonSet on the nodes.
+	// Disables the cleanup of the sensor through DaemonSet on the nodes. The nodes keep their Agent ID (AID), so a node
+	// sensor deployed to them again reuses it.
 	// Disabling might have unintended consequences for certain operations such as sensor downgrading.
 	// +kubebuilder:default=false
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,order=8
@@ -138,10 +139,7 @@ type FalconClusterGuardNodeSpec struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Priority Class",order=12
 	PriorityClass FalconClusterGuardPriorityClassConfig `json:"priorityClass,omitempty"`
 
-	// Version of the sensor to be installed. The latest version will be selected when this version specifier is missing.
-	Version *string `json:"version,omitempty"`
-
-	// Guardian configures the guardian proxy sidecar on the node sensor DaemonSet.
+	// Guardian configures the Guardian Local Proxy on the node sensor.
 	// +kubebuilder:default={}
 	// +optional
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Guardian Proxy Configuration",order=13
@@ -515,13 +513,15 @@ type FalconClusterGuardSpec struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,order=6
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
 
-	// Version of the sensor to be installed. The latest version will be selected when this version specifier is missing.
-	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Sensor Version",order=7
+	// Version of the Falcon Cluster Guard image to install for all components (e.g. "7.33", "7.33.0", "7.33.0-1409").
+	// When the image is discovered from the CrowdStrike registry, the newest tag in the internal.buildStage repository that
+	// starts with this version is used; the newest tag is used when it is not set. Ignored when the image is not discovered.
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Cluster Guard Version",order=7
 	// +optional
 	Version *string `json:"version,omitempty"`
 
-	// ClusterName names the cluster in the Falcon console and is used by all deployed components.
-	// Set it on unmanaged clusters. On managed clusters (e.g. EKS, GKE, AKS), the cluster name is resolved cloud-side.
+	// ClusterName is the cluster name reported by every deployed component. The cluster name is usually discovered on
+	// managed Kubernetes (e.g. EKS, GKE, AKS). Set it when it cannot be discovered, for example on self-hosted clusters.
 	// +kubebuilder:validation:Pattern="^[0-9a-zA-Z]{1}[0-9a-zA-Z_-]{1,99}$"
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Cluster Name",order=7
 	// +optional
@@ -881,22 +881,24 @@ type FalconClusterGuardIssuerRef struct {
 	Group string `json:"group,omitempty"`
 }
 
-// FalconClusterGuardGuardianProxy defines configuration for the guardian proxy on the node sensor.
+// FalconClusterGuardGuardianProxy defines configuration for the Guardian Local Proxy on the node sensor.
 // +kubebuilder:validation:XValidation:rule="!has(self.enabled) || !self.enabled || has(self.port)",message="port is required when the guardian proxy is enabled"
 type FalconClusterGuardGuardianProxy struct {
-	// Enables the guardian proxy sidecar on the node sensor DaemonSet.
+	// Enables the Guardian Local Proxy. Exposes the proxy port on the node sensor container and creates the
+	// node-local falcon-proxy Service.
 	// +kubebuilder:default=false
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Enable Guardian Proxy",order=1
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// Port on which the guardian proxy listens. Required when the guardian proxy is enabled.
+	// Container port for the proxy. Required when the Guardian Local Proxy is enabled.
 	// Must be in the range 40000-49512, matching the port range accepted by the Falcon console.
 	// +kubebuilder:validation:Minimum=40000
 	// +kubebuilder:validation:Maximum=49512
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Guardian Proxy Port",order=2,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:number"}
 	Port *int32 `json:"port,omitempty"`
 
-	// Name of the TLS secret to mount into the node sensor for the guardian proxy.
+	// Name of an optional Secret with CA certificate(s) for upstream TLS verification. The proxy runs without a
+	// custom CA bundle when the Secret does not exist.
 	// +kubebuilder:default=falcon-proxy-tls
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Guardian Proxy TLS Secret Name",order=3
 	TLSSecretName string `json:"tlsSecretName,omitempty"`
@@ -909,7 +911,7 @@ func (p *FalconClusterGuardGuardianProxy) IsEnabled() bool {
 
 // FalconClusterGuardGuardian groups guardian-related configuration for the node sensor.
 type FalconClusterGuardGuardian struct {
-	// Proxy configures the guardian proxy sidecar.
+	// Proxy configures the Guardian Local Proxy.
 	// +kubebuilder:default={}
 	// +optional
 	Proxy FalconClusterGuardGuardianProxy `json:"proxy,omitempty"`

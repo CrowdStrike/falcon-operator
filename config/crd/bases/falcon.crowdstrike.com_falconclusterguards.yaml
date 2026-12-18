@@ -108,8 +108,8 @@ spec:
                   rule: '!has(self.enabled) || !self.enabled || has(self.issuerRef)'
               clusterName:
                 description: |-
-                  ClusterName names the cluster in the Falcon console and is used by all deployed components.
-                  Set it on unmanaged clusters. On managed clusters (e.g. EKS, GKE, AKS), the cluster name is resolved cloud-side.
+                  ClusterName is the cluster name reported by every deployed component. The cluster name is usually discovered on
+                  managed Kubernetes (e.g. EKS, GKE, AKS). Set it when it cannot be discovered, for example on self-hosted clusters.
                 pattern: ^[0-9a-zA-Z]{1}[0-9a-zA-Z_-]{1,99}$
                 type: string
               controller:
@@ -1479,7 +1479,8 @@ spec:
                   disableCleanup:
                     default: false
                     description: |-
-                      Disables the cleanup of the sensor through DaemonSet on the nodes.
+                      Disables the cleanup of the sensor through DaemonSet on the nodes. The nodes keep their Agent ID (AID), so a node
+                      sensor deployed to them again reuses it.
                       Disabling might have unintended consequences for certain operations such as sensor downgrading.
                     type: boolean
                   dnsConfig:
@@ -1598,21 +1599,22 @@ spec:
                     type: object
                   guardian:
                     default: {}
-                    description: Guardian configures the guardian proxy sidecar on
-                      the node sensor DaemonSet.
+                    description: Guardian configures the Guardian Local Proxy on the
+                      node sensor.
                     properties:
                       proxy:
                         default: {}
-                        description: Proxy configures the guardian proxy sidecar.
+                        description: Proxy configures the Guardian Local Proxy.
                         properties:
                           enabled:
                             default: false
-                            description: Enables the guardian proxy sidecar on the
-                              node sensor DaemonSet.
+                            description: |-
+                              Enables the Guardian Local Proxy. Exposes the proxy port on the node sensor container and creates the
+                              node-local falcon-proxy Service.
                             type: boolean
                           port:
                             description: |-
-                              Port on which the guardian proxy listens. Required when the guardian proxy is enabled.
+                              Container port for the proxy. Required when the Guardian Local Proxy is enabled.
                               Must be in the range 40000-49512, matching the port range accepted by the Falcon console.
                             format: int32
                             maximum: 49512
@@ -1620,8 +1622,9 @@ spec:
                             type: integer
                           tlsSecretName:
                             default: falcon-proxy-tls
-                            description: Name of the TLS secret to mount into the
-                              node sensor for the guardian proxy.
+                            description: |-
+                              Name of an optional Secret with CA certificate(s) for upstream TLS verification. The proxy runs without a
+                              custom CA bundle when the Secret does not exist.
                             type: string
                         type: object
                         x-kubernetes-validations:
@@ -2019,10 +2022,6 @@ spec:
                         - OnDelete
                         type: string
                     type: object
-                  version:
-                    description: Version of the sensor to be installed. The latest
-                      version will be selected when this version specifier is missing.
-                    type: string
                 type: object
                 x-kubernetes-validations:
                 - message: priorityClass.value requires priorityClass.deploy to be
@@ -2048,8 +2047,10 @@ spec:
                     type: string
                 type: object
               version:
-                description: Version of the sensor to be installed. The latest version
-                  will be selected when this version specifier is missing.
+                description: |-
+                  Version of the Falcon Cluster Guard image to install for all components (e.g. "7.33", "7.33.0", "7.33.0-1409").
+                  When the image is discovered from the CrowdStrike registry, the newest tag in the internal.buildStage repository that
+                  starts with this version is used; the newest tag is used when it is not set. Ignored when the image is not discovered.
                 type: string
             type: object
           status:
