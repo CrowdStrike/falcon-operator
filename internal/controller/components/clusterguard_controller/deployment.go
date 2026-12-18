@@ -162,6 +162,7 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 					Labels: podLabels,
 					Annotations: map[string]string{
 						pkgcommon.FalconContainerInjection: "disabled",
+						configChecksumAnnotation:           a.configChecksum(),
 					},
 				},
 				Spec: corev1.PodSpec{
@@ -668,6 +669,19 @@ func (a *ClusterGuardController) reconcileDeployment(ctx context.Context) error 
 		if !equality.Semantic.DeepEqual(dep.Spec.Template.Spec.Volumes, existing.Spec.Template.Spec.Volumes) {
 			a.r.GetLog().V(1).Info("Updating FalconClusterGuard Deployment: Volumes changed")
 			existing.Spec.Template.Spec.Volumes = dep.Spec.Template.Spec.Volumes
+			updated = true
+		}
+
+		// The checksum only changes once the update is accepted, so a config rollout that failed, for example one
+		// install guard denied, is retried on every reconcile until it succeeds.
+		if checksum := dep.Spec.Template.Annotations[configChecksumAnnotation]; existing.Spec.Template.Annotations[configChecksumAnnotation] != checksum {
+			a.r.GetLog().V(1).Info("Updating FalconClusterGuard Deployment: config checksum changed",
+				"old", existing.Spec.Template.Annotations[configChecksumAnnotation],
+				"new", checksum)
+			if existing.Spec.Template.Annotations == nil {
+				existing.Spec.Template.Annotations = make(map[string]string)
+			}
+			existing.Spec.Template.Annotations[configChecksumAnnotation] = checksum
 			updated = true
 		}
 

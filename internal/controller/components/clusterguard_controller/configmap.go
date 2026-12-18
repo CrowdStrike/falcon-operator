@@ -54,18 +54,31 @@ func (a *ClusterGuardController) configMap() *corev1.ConfigMap {
 	return cm
 }
 
+// configChecksumAnnotation on the Deployment pod template records the operator-managed config the pods last rolled
+// out with.
+const configChecksumAnnotation = "checksum/config"
+
+// configChecksum hashes the desired data of both operator-managed ConfigMaps, so a cluster name change also rolls the
+// pods.
+func (a *ClusterGuardController) configChecksum() string {
+	data := a.configMap().Data
+	if a.cfg.ClusterName != nil {
+		data[pkgcommon.FalconAdmissionClusterNameConfigMapName+"/ClusterName"] = *a.cfg.ClusterName
+	}
+	return pkgcommon.ConfigMapChecksum(&corev1.ConfigMap{Data: data})
+}
+
 // syncConfigMap creates or updates a ConfigMap when its Data has drifted.
-// It returns true if the ConfigMap data was updated.
-func (a *ClusterGuardController) syncConfigMap(ctx context.Context, cm *corev1.ConfigMap, logLabel string) (bool, error) {
+func (a *ClusterGuardController) syncConfigMap(ctx context.Context, cm *corev1.ConfigMap, logLabel string) error {
 	existing := &corev1.ConfigMap{}
 	found, err := k8sutils.GetOrCreate(ctx, a.r, a.cfg.Request, a.cfg.Owner, a.cfg.Status, cm, existing,
 		types.NamespacedName{Name: cm.Name, Namespace: cm.Namespace},
 		"Failed to get "+logLabel+" ConfigMap")
 	if !found || err != nil {
-		return false, err
+		return err
 	}
 	if !reflect.DeepEqual(cm.Data, existing.Data) {
-		err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			if err := pkgcommon.GetNamespacedObject(ctx, a.r, a.r.GetK8sReader(),
 				types.NamespacedName{Name: cm.Name, Namespace: cm.Namespace}, existing); err != nil {
 				return err
@@ -79,13 +92,12 @@ func (a *ClusterGuardController) syncConfigMap(ctx context.Context, cm *corev1.C
 			existing.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("ConfigMap"))
 			return k8sutils.Update(a.r, ctx, a.cfg.Request, a.r.GetLog(), a.cfg.Owner, a.cfg.Status, existing)
 		})
-		return err == nil, err
 	}
-	return false, nil
+	return nil
 }
 
 // reconcileConfigMap reconciles the clusterguard controller ConfigMap.
-func (a *ClusterGuardController) reconcileConfigMap(ctx context.Context) (bool, error) {
+func (a *ClusterGuardController) reconcileConfigMap(ctx context.Context) error {
 	cm := a.configMap()
 	return a.syncConfigMap(ctx, cm, "FalconClusterGuard")
 }
@@ -104,7 +116,7 @@ func (a *ClusterGuardController) clusterNameConfigMap() *corev1.ConfigMap {
 
 // reconcileClusterNameConfigMap creates or updates the cluster name ConfigMap when
 // ClusterName is set, or removes the ClusterName key when it is unset.
-func (a *ClusterGuardController) reconcileClusterNameConfigMap(ctx context.Context) (bool, error) {
+func (a *ClusterGuardController) reconcileClusterNameConfigMap(ctx context.Context) error {
 	if a.cfg.ClusterName == nil {
 		return a.removeClusterNameConfigMapKey(ctx)
 	}
@@ -113,7 +125,7 @@ func (a *ClusterGuardController) reconcileClusterNameConfigMap(ctx context.Conte
 
 // removeClusterNameConfigMapKey deletes the ClusterName key from the cluster name
 // ConfigMap if it exists.
-func (a *ClusterGuardController) removeClusterNameConfigMapKey(ctx context.Context) (bool, error) {
+func (a *ClusterGuardController) removeClusterNameConfigMapKey(ctx context.Context) error {
 	existing := &corev1.ConfigMap{}
 	err := pkgcommon.GetNamespacedObject(ctx, a.r, a.r.GetK8sReader(),
 		types.NamespacedName{
@@ -121,15 +133,14 @@ func (a *ClusterGuardController) removeClusterNameConfigMapKey(ctx context.Conte
 			Namespace: a.cfg.InstallNamespace,
 		}, existing)
 	if err != nil {
-		return false, nil
+		return nil
 	}
 	if _, exists := existing.Data["ClusterName"]; !exists {
-		return false, nil
+		return nil
 	}
 	delete(existing.Data, "ClusterName")
 	existing.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("ConfigMap"))
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		return k8sutils.Update(a.r, ctx, a.cfg.Request, a.r.GetLog(), a.cfg.Owner, a.cfg.Status, existing)
 	})
-	return err == nil, err
 }

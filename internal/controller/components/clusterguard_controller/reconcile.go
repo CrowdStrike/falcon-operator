@@ -59,12 +59,11 @@ func (a *ClusterGuardController) Reconcile(ctx context.Context) (ctrl.Result, er
 	if err := a.reconcileInstallGuardOwner(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
-	configUpdated, err := a.reconcileConfigMap(ctx)
-	if err != nil {
+	// A ConfigMap change rolls the pods through the Deployment's config checksum in reconcileDeployment.
+	if err := a.reconcileConfigMap(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
-	clusterNameConfigUpdated, err := a.reconcileClusterNameConfigMap(ctx)
-	if err != nil {
+	if err := a.reconcileClusterNameConfigMap(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
 	// In cert-manager mode, cert-manager writes the webhook Secret and cainjector writes the caBundle.
@@ -92,7 +91,7 @@ func (a *ClusterGuardController) Reconcile(ctx context.Context) (ctrl.Result, er
 		return ctrl.Result{}, err
 	}
 
-	if configUpdated || clusterNameConfigUpdated || webhookServiceUpdated || apiServiceUpdated || webhookUpdated {
+	if webhookServiceUpdated || apiServiceUpdated || webhookUpdated {
 		pod, err := k8sutils.GetReadyPod(a.r.GetK8sReader(), ctx, a.cfg.InstallNamespace,
 			client.MatchingLabels{"app": pkgcommon.ClusterGuardServiceApp})
 		if err != nil && err != k8sutils.ErrNoWebhookServicePodReady {

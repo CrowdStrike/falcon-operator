@@ -2478,6 +2478,124 @@ var _ = Describe("falcon", Ordered, func() {
 			}
 		})
 
+		It("should retry a denied controller rollout after a ConfigMap change", func() {
+			// Arming install guard needs uninstall protection in the Falcon console, so a ValidatingAdmissionPolicy
+			// stands in for it. Like install guard, it denies the pod template change and allows the ConfigMap write.
+			out, err := utils.Run(exec.Command("kubectl", "get", "--raw", "/apis/admissionregistration.k8s.io/v1"))
+			Expect(err).NotTo(HaveOccurred())
+			if !strings.Contains(string(out), `"validatingadmissionpolicies"`) {
+				Skip("ValidatingAdmissionPolicy v1 is not available on this cluster")
+			}
+
+			const policyName = "e2e-deny-fcg-config-rollout"
+			// After the policy is removed, the retry waits out the operator's failure backoff, which is capped at 5 minutes.
+			const deniedRolloutTimeout = 6 * time.Minute
+			controllerChecksum := func() (string, error) {
+				out, err := utils.Run(exec.Command("kubectl", "get", "deployment", "falcon-clusterguard-controller",
+					"-n", fcgConfig.namespace, "-o", "jsonpath={.spec.template.metadata.annotations['checksum/config']}"))
+				return strings.TrimSpace(string(out)), err
+			}
+			controllerPods := func() (string, error) {
+				out, err := utils.Run(exec.Command("kubectl", "get", "pods", "-n", fcgConfig.namespace,
+					"-l", "app=falcon-clusterguard", "-o", "jsonpath={.items[*].metadata.uid}"))
+				return strings.TrimSpace(string(out)), err
+			}
+			deploymentReady := func() (string, error) {
+				out, err := utils.Run(exec.Command("kubectl", "get", "falconclusterguard", fcgConfig.metadataName, "-o",
+					`jsonpath={.status.conditions[?(@.type=="DeploymentReady")].status} {.status.conditions[?(@.type=="DeploymentReady")].reason}`))
+				return strings.TrimSpace(string(out)), err
+			}
+
+			By("applying the sample FalconClusterGuard")
+			applyFCG(nil)
+			waitForFCGReconciled()
+			checksumBefore, err := controllerChecksum()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(checksumBefore).NotTo(BeEmpty())
+			podsBefore, err := controllerPods()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(podsBefore).NotTo(BeEmpty())
+
+			By("denying controller Deployment updates that change checksum/config")
+			policy := fmt.Sprintf(`apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: %[1]s
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["apps"]
+      apiVersions: ["v1"]
+      operations: ["UPDATE"]
+      resources: ["deployments"]
+  matchConditions:
+  - name: controller-deployment
+    expression: "object.metadata.namespace == '%[2]s' && object.metadata.name == 'falcon-clusterguard-controller'"
+  validations:
+  - expression: >-
+      !has(oldObject.spec.template.metadata.annotations) ||
+      !('checksum/config' in oldObject.spec.template.metadata.annotations) ||
+      (has(object.spec.template.metadata.annotations) &&
+      'checksum/config' in object.spec.template.metadata.annotations &&
+      object.spec.template.metadata.annotations['checksum/config'] == oldObject.spec.template.metadata.annotations['checksum/config'])
+    message: denied by %[1]s
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: %[1]s
+spec:
+  policyName: %[1]s
+  validationActions: ["Deny"]
+`, policyName, fcgConfig.namespace)
+			cmd := exec.Command("kubectl", "apply", "-f", "-")
+			cmd.Stdin = strings.NewReader(policy)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+			removePolicy := func() {
+				_, _ = utils.Run(exec.Command("kubectl", "delete", "validatingadmissionpolicybinding", policyName, "--ignore-not-found"))
+				_, _ = utils.Run(exec.Command("kubectl", "delete", "validatingadmissionpolicy", policyName, "--ignore-not-found"))
+			}
+			DeferCleanup(removePolicy)
+
+			// The API server enforces a new policy only after it has loaded it.
+			Eventually(func() error {
+				_, err := utils.Run(exec.Command("kubectl", "patch", "deployment", "falcon-clusterguard-controller",
+					"-n", fcgConfig.namespace, "--dry-run=server", "--type=merge",
+					"-p", `{"spec":{"template":{"metadata":{"annotations":{"checksum/config":"e2e-probe"}}}}}`))
+				if err == nil || !strings.Contains(err.Error(), "denied by "+policyName) {
+					return fmt.Errorf("%s is not enforced yet: %v", policyName, err)
+				}
+				return nil
+			}, defaultTimeout, defaultPollPeriod).Should(Succeed())
+
+			By("changing a value that is only in the controller ConfigMap")
+			applyFCG(func(fcg *falconv1alpha1.FalconClusterGuard) {
+				tlsVersion := "TLS1.3"
+				fcg.Spec.ClusterGuardControllerConfig.TLSVersionMinimum = &tlsVersion
+			})
+			Eventually(func() (string, error) {
+				out, err := utils.Run(exec.Command("kubectl", "get", "configmap", "falcon-clusterguard-config",
+					"-n", fcgConfig.namespace, "-o", "jsonpath={.data.__CS_TLS_PROTOCOL_MIN}"))
+				return strings.TrimSpace(string(out)), err
+			}, defaultTimeout, defaultPollPeriod).Should(Equal("TLS1.3"))
+
+			By("verifying the controller rollout is denied")
+			Eventually(deploymentReady, defaultTimeout, defaultPollPeriod).Should(Equal("False UpdateFailed"))
+			Consistently(controllerChecksum, reconcileLoopValidationDuration, defaultPollPeriod).Should(Equal(checksumBefore))
+
+			By("removing the policy and waiting for the operator to retry the rollout")
+			removePolicy()
+			Eventually(controllerChecksum, deniedRolloutTimeout, defaultPollPeriod).ShouldNot(Equal(checksumBefore))
+			Eventually(deploymentReady, defaultTimeout, defaultPollPeriod).Should(Equal("True UpdateSucceeded"))
+			Eventually(controllerPods, defaultTimeout, defaultPollPeriod).ShouldNot(ContainSubstring(podsBefore))
+
+			By("restoring the sample FalconClusterGuard")
+			applyFCG(nil)
+			waitForFCGReconciled()
+		})
+
 		It("should not reroll pods when spec is unchanged (idempotency)", func() {
 			By("ensuring a baseline FalconClusterGuard is deployed")
 			var fcg falconv1alpha1.FalconClusterGuard
