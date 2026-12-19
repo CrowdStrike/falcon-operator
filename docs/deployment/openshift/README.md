@@ -1,15 +1,19 @@
 # Deployment Guide for OpenShift
 
 This document will guide you through the installation of the Falcon Operator and deployment of the following custom resources provided by the Falcon Operator:
+- [FalconClusterGuard](resources/clusterguard/README.md) **(Recommended)** with the node sensor, Cluster Guard Controller, and optional Image Analyzer deployed from a single Falcon Cluster Guard image.
 - [FalconAdmission](resources/admission/README.md) with the Falcon Admission Controller image being mirrored from CrowdStrike container registry to OpenShift ImageStreams (on cluster registry).
 - [FalconImageAnalyzer](resources/imageanalyzer/README.md) with the Falcon Image Analyzer image being pulled from CrowdStrike container registry.
 - [FalconNodeSensor](resources/node/README.md) custom resource to the cluster.
+
+> [!IMPORTANT]
+> FalconClusterGuard does not install while any FalconNodeSensor, FalconAdmission, or FalconImageAnalyzer exists in the cluster. Deploy either FalconClusterGuard or the individual custom resources.
 
 You can choose to install the operator and custom resources through the [web console (GUI)](#installing-the-operator-through-the-web-console-gui) or through the [CLI](#installing-the-operator-through-the-cli).
 If you want to automate the deployment of the operator, the CLI method is recommended.
 
 > [!WARNING]
-> Previous versions of this guide discussed deployment of the [FalconContainer](resources/container/README.md) resource, but this is no longer recommended for OpenShift. Instead, OpenShift users should only use the FalconNodeSensor for runtime protection. FalconContainer is designed for other Kubernetes environments and is not intended for OpenShift.
+> Previous versions of this guide discussed deployment of the [FalconContainer](resources/container/README.md) resource, but this is no longer recommended for OpenShift. Instead, OpenShift users should only use FalconClusterGuard or FalconNodeSensor for runtime protection. FalconContainer is designed for other Kubernetes environments and is not intended for OpenShift.
 
 ## Prerequisites
 
@@ -29,7 +33,7 @@ If you want to automate the deployment of the operator, the CLI method is recomm
 
 On managed OpenShift services (e.g. ROSA Classic, ARO, RHOIC, OSD), Red Hat does not support running any workloads on control plane and infrastructure nodes (including OpenShift-certified operators like this one). For managed OpenShift services that provide access to control plane nodes _only_, you must choose one of these deployment options:
 
-1. **Deploy the Falcon sensor only to worker nodes.** This introduces risk by not having visibility and protection on control plane and infrastructure nodes, but maintains full support from Red Hat Site Reliability Engineering (SRE). To do so, set `spec.node.tolerations: []` on `FalconNodeSensor`.
+1. **Deploy the Falcon sensor only to worker nodes.** This introduces risk by not having visibility and protection on control plane and infrastructure nodes, but maintains full support from Red Hat Site Reliability Engineering (SRE). To do so, set `spec.nodeSensor.tolerations: []` on `FalconClusterGuard` or `spec.node.tolerations: []` on `FalconNodeSensor`.
 
 2. **Deploy the Falcon sensor to all nodes.** This provides full protection for the cluster, but may prevent Red Hat SRE from maintaining your service level agreement (SLA) for availability. We recommend working with your Red Hat account team to submit a support exception in this case. This is the default behavior of the operator, so no configuration is required. For more information, see the Red Hat support article [Running custom workloads in OSD/ROSA control plane or infra nodes](https://access.redhat.com/solutions/6972101).
 
@@ -37,7 +41,7 @@ These constraints are specific to managed OpenShift services. ROSA with Hosted C
 
 ### Installing on Disconnected Clusters
 
-While the Falcon sensor requires a connection to the CrowdStrike Cloud, customers installing semi-disconnected clusters with `oc mirror` can still deploy the Falcon operator. The destination cluster must support an outbound connection the CrowdStrike Cloud, i.e. the cluster cannot be fully air-gapped. Refer to [Installing with `oc mirror`](oc-mirror.md). Because the Falcon Image Analyzer always requires Falcon API credentials, you must set `spec.image` on `FalconImageAnalyzer` to your mirrored image.
+While the Falcon sensor requires a connection to the CrowdStrike Cloud, customers installing semi-disconnected clusters with `oc mirror` can still deploy the Falcon operator. The destination cluster must support an outbound connection the CrowdStrike Cloud, i.e. the cluster cannot be fully air-gapped. Refer to [Installing with `oc mirror`](oc-mirror.md). Because the Falcon Image Analyzer always requires Falcon API credentials, you must set `spec.image` on `FalconImageAnalyzer` to your mirrored image. For `FalconClusterGuard`, set `spec.registry.type: private` and either set `spec.image` to your mirrored image or leave it unset to use the image bundled with the operator. Without Falcon API credentials, also set `spec.falcon.cid`.
 
 ## Installing the operator through the Web Console (GUI)
 
@@ -70,6 +74,24 @@ While the Falcon sensor requires a connection to the CrowdStrike Cloud, customer
 - Once the operator has completed installation, you can now deploy the custom resources the operator provides.
 
    ![OpenShift CrowdStrike Operator](images/ocp-opresources.png)
+
+### Deploy the Falcon Cluster Guard (Recommended)
+
+<details>
+  <summary>Click to expand</summary>
+
+- To deploy Falcon Cluster Guard, click `Create Instance` for the `Falcon Cluster Guard` Kind under the `Provided APIs` for the Falcon Operator.
+
+- If using the CrowdStrike API method which connects to the CrowdStrike cloud and will attempt to discover your Falcon Customer ID as well as download the Falcon Cluster Guard container image, make sure that you have a new [CrowdStrike API key pair](#prerequisites) before continuing.
+  On the `Create FalconClusterGuard` page, under `Falcon Platform API Configuration`, make sure to:
+
+   1. Replace the `Client ID` with your CrowdStrike API Client ID value
+   2. Replace the `Client Secret` with your CrowdStrike API Client Secret value
+   3. Click `Create` to deploy the FalconClusterGuard Kind
+
+- If more configuration is needed for your organization or deployment, see the [FalconClusterGuard reference](resources/clusterguard/README.md) for the node sensor, Cluster Guard Controller, and Image Analyzer settings, including how to deploy without the CrowdStrike API.
+
+</details>
 
 ### Deploy the Node Sensor
 
@@ -222,6 +244,25 @@ Deploy the `subscription.yaml` that you create to the cluster for the operator t
 
 </details>
 
+### Deploy the Falcon Cluster Guard (Recommended)
+
+<details>
+  <summary>Click to expand</summary>
+
+Once the operator has deployed, you can now deploy the FalconClusterGuard.
+
+- Deploy FalconClusterGuard through the cli using the `oc` command:
+  ```
+  oc create -f https://raw.githubusercontent.com/CrowdStrike/falcon-operator/main/config/samples/falcon_v1alpha1_falconclusterguard.yaml --edit=true
+  ```
+
+- To deploy with the Image Analyzer enabled, use the following sample instead:
+  ```
+  oc create -f https://raw.githubusercontent.com/CrowdStrike/falcon-operator/main/config/samples/falcon_v1alpha1_falconclusterguard-with-image-analyzer.yaml --edit=true
+  ```
+
+</details>
+
 ### Deploy the Node Sensor
 
 <details>
@@ -233,6 +274,8 @@ Once the operator has deployed, you can now deploy the FalconNodeSensor.
   ```
   oc create -n falcon-operator -f https://raw.githubusercontent.com/CrowdStrike/falcon-operator/main/config/samples/falcon_v1alpha1_falconnodesensor.yaml --edit=true
   ```
+
+</details>
 
 ### Deploy the Admission Controller
 
@@ -286,6 +329,15 @@ If a `Manual` approval strategy was chosen, the update must be approved for the 
 - To uninstall in the OpenShift Web Console (GUI), expand the `Operators` menu and click on `Installed Operators`.
 
    ![OpenShift CrowdStrike Operator Uninstall](images/ocp-uninstall.png)
+
+#### Uninstall the Falcon Cluster Guard
+
+- Click on the `CrowdStrike Falcon Platform - Operator` listing, followed by clicking on the `Falcon Cluster Guard` tab.
+
+- On the deployed `FalconClusterGuard` Kind, click the 3 vertical dot action menu on the far right, and click `Delete FalconClusterGuard`.
+
+> [!NOTE]
+> During uninstallation, the operator runs a cleanup DaemonSet to remove `/opt/CrowdStrike` from each node the node sensor ran on. It stops waiting once no node has finished for `nodeSensor.cleanupTimeout` (default `5m`), and nodes that did not finish keep `/opt/CrowdStrike`. See [Uninstall Steps](resources/clusterguard/README.md#uninstall-steps) to find those nodes and clean them up.
 
 #### Uninstall the Node Sensor
 
@@ -365,6 +417,16 @@ remove automatically when the operator is uninstalled.
 
 <details>
   <summary>Click to expand</summary>
+
+##### Uninstall the Falcon Cluster Guard
+
+- To uninstall Falcon Cluster Guard, simply remove the FalconClusterGuard resource. The operator will uninstall Falcon Cluster Guard from the cluster:
+  ```
+  oc delete falconclusterguard --all
+  ```
+
+> [!NOTE]
+> During uninstallation, the operator runs a cleanup DaemonSet to remove `/opt/CrowdStrike` from each node the node sensor ran on. It stops waiting once no node has finished for `nodeSensor.cleanupTimeout` (default `5m`), and nodes that did not finish keep `/opt/CrowdStrike`. See [Uninstall Steps](resources/clusterguard/README.md#uninstall-steps) to find those nodes and clean them up.
 
 ##### Uninstall the Node Sensor
 

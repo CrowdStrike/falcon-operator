@@ -97,6 +97,9 @@ When deploying the Falcon CRD's, ensure you are specifying the images in your mi
 
 | CRD                   | YAML path to specify image  |
 | --------------------- | --------------------------- |
+| `FalconClusterGuard`  | `spec.image`                |
 | `FalconNodeSensor`    | `spec.node.image`           |
 | `FalconAdmission`     | `spec.image`                |
 | `FalconImageAnalyzer` | `spec.image`                |
+
+For `FalconClusterGuard`, also set `spec.registry.type: private`. To use the Falcon Cluster Guard image bundled with the operator, which `oc mirror` mirrors with the operator, leave `spec.image` unset. See [Image and Registry](resources/clusterguard/README.md#image-and-registry).
