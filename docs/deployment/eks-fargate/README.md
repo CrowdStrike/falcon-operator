@@ -1,9 +1,10 @@
 <!--- NOTE: DO NOT EDIT! This file is auto-generated. Please update the source *.tmpl file instead --->
 # Deployment Guide for EKS Fargate and ECR
 This document will guide you through the installation of the Falcon Operator and deployment of the following custom resources provided by the Falcon Operator:
-- [FalconAdmission](../../resources/admission/README.md) with the Falcon Admission Controller image being mirrored from CrowdStrike container registry to ECR (Elastic Container Registry). A new AWS IAM Policy will be created to allow the operator to push to ECR registry.
+- [FalconClusterGuard](../../resources/clusterguard/README.md) **(Recommended)** with the Falcon Cluster Guard image being pulled from the CrowdStrike container registry. Deploys the Falcon Cluster Guard Controller and optional Falcon Image Analyzer.
 - [FalconContainer](../../resources/container/README.md) with the Falcon Container image being mirrored from CrowdStrike container registry to ECR (Elastic Container Registry). A new AWS IAM Policy will be created to allow the operator to push to ECR registry.
 - [FalconImageAnalyzer](../../resources/imageanalyzer/README.md) with the Falcon Image Analyzer image being pull from the CrowdStrike container registry.
+- [FalconAdmission](../../resources/admission/README.md) with the Falcon Admission Controller image being mirrored from CrowdStrike container registry to ECR (Elastic Container Registry). A new AWS IAM Policy will be created to allow the operator to push to ECR registry.
 
 ## Prerequisites
 
@@ -39,6 +40,41 @@ This document will guide you through the installation of the Falcon Operator and
 
 </details>
 
+### Deploying the Falcon Cluster Guard (Recommended)
+
+<details>
+  <summary>Click to expand</summary>
+
+On EKS Fargate, FalconClusterGuard deploys the Falcon Cluster Guard Controller and optional Falcon Image Analyzer. The node sensor cannot run on Fargate, so it must be disabled.
+
+- Create an EKS Fargate profile for the FalconClusterGuard install namespace:
+  ```sh
+  eksctl create fargateprofile \
+    --region "$AWS_REGION" \
+    --cluster eks-fargate-cluster \
+    --name fp-falcon-clusterguard \
+    --namespace falcon-system
+  ```
+
+  FalconClusterGuard does not install into a namespace owned by another Falcon resource. If you also deploy a FalconContainer, set a different `installNamespace` on one of them.
+
+- Deploy FalconClusterGuard through the cli using the `kubectl` command, and set the following in the editor:
+  ```sh
+  kubectl create -f https://raw.githubusercontent.com/crowdstrike/falcon-operator/main/config/samples/falcon_v1alpha1_falconclusterguard.yaml --edit=true
+  ```
+  ```yaml
+  spec:
+    nodeSensor:
+      enabled: false
+    imageAnalyzer:
+      # Optional
+      enabled: true
+  ```
+
+For the full configuration reference, see [FalconClusterGuard Custom Resource](../../resources/clusterguard/README.md).
+
+</details>
+
 ### Deploying the Falcon Container Sidecar Sensor
 
 <details>
@@ -69,6 +105,9 @@ This document will guide you through the installation of the Falcon Operator and
 </details>
 
 ### Deploying the Falcon Admission Controller
+
+> [!NOTE]
+> [FalconClusterGuard](#deploying-the-falcon-cluster-guard-recommended) is recommended for new deployments. Do not deploy a FalconAdmission alongside a FalconClusterGuard.
 
 <details>
   <summary>Click to expand</summary>
@@ -145,6 +184,17 @@ kubectl apply -f https://github.com/CrowdStrike/falcon-operator/releases/downloa
 > upgrading or uninstalling these versions of the sensor, move the sensors to a new sensor update policy with this
 > policy setting turned off. For more info, see [Sensor update and uninstallation for DaemonSet sensor versions 7.33
 > and lower](https://falcon.crowdstrike.com/documentation/anchor/sc632f2e).
+
+### Uninstalling the Falcon Cluster Guard
+
+<details>
+  <summary>Click to expand</summary>
+
+Remove the FalconClusterGuard resource. The operator will uninstall Falcon Cluster Guard from the cluster:
+
+```sh
+kubectl delete falconclusterguard --all
+```
 
 </details>
 
