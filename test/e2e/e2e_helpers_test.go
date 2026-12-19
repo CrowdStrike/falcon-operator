@@ -71,28 +71,33 @@ func validateNoReconcileLoop(controllerPodName, namespace, kind string, duration
 	output, err := utils.Run(cmd)
 	Expect(err).NotTo(HaveOccurred())
 
-	// Extract unique reconcileIDs from the logs
-	reconcileIDs := make(map[string]bool)
-	for line := range strings.SplitSeq(string(output), "\n") {
-		if strings.Contains(line, "reconciling "+kind) && strings.Contains(line, "reconcileID") {
-			parts := strings.Split(line, `"reconcileID": "`)
-			if len(parts) >= 2 {
-				uuidParts := strings.Split(parts[1], `"`)
-				if len(uuidParts) >= 1 {
-					reconcileID := uuidParts[0]
-					reconcileIDs[reconcileID] = true
-				}
-			}
-		}
-	}
-
-	reconcileCount := len(reconcileIDs)
+	reconcileCount := countReconciles(string(output), kind)
 	By(fmt.Sprintf("detected %d unique reconcile operations for %s in the last %v", reconcileCount, kind, duration))
 
 	if reconcileCount > threshold {
 		Fail(fmt.Sprintf("Infinite reconcile loop detected for %s: %d unique reconcile operations in %v (expected: <= %d)",
 			kind, reconcileCount, duration, threshold))
 	}
+}
+
+// countReconciles returns the number of unique reconcileIDs in the operator logs for the controller of kind. Lines are
+// matched on the controllerKind field that controller-runtime adds to every reconcile log line, so the count does not
+// depend on how each controller words its log messages.
+func countReconciles(logs, kind string) int {
+	kindField := fmt.Sprintf(`"controllerKind": "%s"`, kind)
+	reconcileIDs := make(map[string]bool)
+	for line := range strings.SplitSeq(logs, "\n") {
+		if !strings.Contains(line, kindField) {
+			continue
+		}
+		_, rest, found := strings.Cut(line, `"reconcileID": "`)
+		if !found {
+			continue
+		}
+		reconcileID, _, _ := strings.Cut(rest, `"`)
+		reconcileIDs[reconcileID] = true
+	}
+	return len(reconcileIDs)
 }
 
 // operatorDeploymentName returns the name of the operator Deployment in the operator namespace

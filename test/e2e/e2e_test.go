@@ -1758,6 +1758,11 @@ var _ = Describe("falcon", Ordered, func() {
 			fcgConfig.validateRunningStatus(shouldBeRunning)
 			fcgConfig.validateCrStatus()
 			// fcgConfig.validateDefaultValues()
+
+			if reconcileLoopCheck {
+				By("validating no reconcile loop after FalconClusterGuard deployment")
+				validateNoReconcileLoop(controllerPodName, namespace, fcgConfig.kind, reconcileLoopValidationDuration, reconcileLoopThreshold)
+			}
 		})
 	})
 
