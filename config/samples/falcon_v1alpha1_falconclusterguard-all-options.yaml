@@ -1,0 +1,183 @@
+# Falcon Cluster Guard Installation.
+#
+# Example using all/many available options
+---
+apiVersion: falcon.crowdstrike.com/v1alpha1
+kind: FalconClusterGuard
+metadata:
+  labels:
+    crowdstrike.com/component: sample
+    crowdstrike.com/created-by: falcon-operator
+    crowdstrike.com/instance: falcon-clusterguard
+    crowdstrike.com/managed-by: kustomize
+    crowdstrike.com/name: falconclusterguard
+    crowdstrike.com/part-of: Falcon
+    crowdstrike.com/provider: crowdstrike
+  name: falcon-clusterguard
+spec:
+  installNamespace: falcon-system
+  falcon_api:
+    client_id: PLEASE_FILL_IN
+    client_secret: PLEASE_FILL_IN
+    cloud_region: autodiscover
+  # Use to read the Falcon API credentials, CID and provisioning token from an existing Secret.
+  falconSecret:
+    enabled: false
+    namespace: falcon-secrets
+    secretName: falcon-secret
+  registry:
+    type: crowdstrike
+  # Use to not discover the image from the CrowdStrike registry. version is ignored when it is set.
+  # image: repo.host.com:4000/falcon-clusterguard:tag
+  imagePullPolicy: Always
+  version: "8.14"
+  clusterName: my-cluster
+  falcon:
+    tags:
+      - clusterguard
+      - tags1
+      - tags2
+    trace: none
+  controller:
+    # Uncomment to not deploy the Cluster Guard Controller.
+    # disableClusterGuardController: "I understand this disables K8s metadata collection and degrades node sensor visibility"
+    # Overrides the top-level falcon settings for the controller only.
+    falcon:
+      tags:
+        - controller
+      trace: info
+    # Use to bind a cloud IAM role, e.g. on EKS or GKE.
+    # serviceAccount:
+    #   annotations:
+    #     eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/iam-role-name
+    # Use when service.my-namespace.svc doesn't resolve without a domain.
+    # domainName: testing.io
+    admissionControlEnabled: true
+    failurePolicy: Ignore
+    disabledNamespaces:
+      namespaces:
+        - n1
+        - n2
+    watcherEnabled: true
+    snapshotsEnabled: true
+    snapshotsInterval: 22h
+    configMapWatcherEnabled: true
+    # falcon-ac container
+    resources:
+      limits:
+        memory: 256Mi
+      requests:
+        cpu: 100m
+        memory: 256Mi
+    # falcon-client container, when admissionControlEnabled is true
+    resourcesClient:
+      limits:
+        memory: 384Mi
+      requests:
+        cpu: 250m
+        memory: 384Mi
+    # falcon-watcher container
+    resourcesWatcher:
+      limits:
+        memory: 512Mi
+      requests:
+        cpu: 250m
+        memory: 512Mi
+    tolerations:
+      - effect: NoSchedule
+        key: dedicated
+        operator: Equal
+        value: falcon
+  nodeSensor:
+    enabled: true
+    # Overrides the top-level falcon settings for the node sensor only.
+    falcon:
+      tags:
+        - daemonset
+      trace: info
+    tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/master
+        operator: Exists
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/control-plane
+        operator: Exists
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/infra
+        operator: Exists
+      - effect: NoSchedule
+        key: kubernetes.azure.com/scalesetpriority
+        operator: Equal
+        value: spot
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/os
+                operator: In
+                values:
+                  - linux
+    updateStrategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 1
+    resources:
+      limits:
+        cpu: 500m
+        memory: 1Gi
+        ephemeral-storage: 1Gi
+      requests:
+        cpu: 250m
+        memory: 500Mi
+        ephemeral-storage: 500Mi
+    # Creates the PriorityClass.
+    priorityClass:
+      deploy: true
+      name: my-priority-class
+      value: 1000000000
+    # Use on GKE Autopilot.
+    # gke:
+    #   autopilot: true
+  imageAnalyzer:
+    enabled: true
+    # Use to bind a cloud IAM role, e.g. to pull from ECR.
+    # serviceAccount:
+    #   annotations:
+    #     eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/iam-role-name
+    resources:
+      limits:
+        memory: 1Gi
+      requests:
+        cpu: 250m
+        memory: 512Mi
+    # Use on AKS. The file must exist on every node.
+    # azureConfigPath: /etc/azure.json
+    # Use an existing PriorityClass. Unlike nodeSensor.priorityClass, it is not created.
+    # priorityClass:
+    #   name: my-iar-priority-class
+    logVerbosity: info
+    exclusions:
+      registries:
+        - myreg
+        - myreg2
+      namespaces:
+        - n1
+        - n2
+      imageNames:
+        - myimage
+    registryConfig:
+      autoDiscoverCredentials: true
+      # Use for private registries whose pull secrets aren't discovered.
+      # credentials:
+      #   - namespace: my-namespace
+      #     secretName: my-registry-secret
+  # For internal CrowdStrike testing only.
+  internal:
+    buildStage: stage
+  # Requires cert-manager to be installed before the operator starts.
+  certManager:
+    enabled: false
+    issuerRef:
+      name: ca
+      kind: ClusterIssuer
+      group: cert-manager.io

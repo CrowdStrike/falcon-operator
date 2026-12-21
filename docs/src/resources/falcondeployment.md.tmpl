@@ -17,7 +17,7 @@ Use `FalconDeployment` to deploy these Falcon components:
 | Falcon Kubernetes Admission Controller | `FalconAdmission` | Active |
 
 > [!IMPORTANT]
-> New deployments should use `deployClusterGuard: true` and set `deployNodeSensor`, `deployAdmissionController`, and `deployImageAnalyzer` to `false`. `FalconNodeSensor` and `FalconAdmission` remain supported, and existing FalconDeployment manifests can be migrated using the [migration script](#migrating-from-nodesensoradmission-to-clusterguard).
+> New deployments should use `deployClusterGuard: true` and set `deployNodeSensor`, `deployAdmissionController`, and `deployImageAnalyzer` to `false`. `FalconNodeSensor` and `FalconAdmission` remain supported, and existing FalconDeployment manifests can be migrated using the [migration script](#migrate-to-falconclusterguard).
 
 ### Version Support Matrix
 
@@ -303,97 +303,113 @@ The Falcon Operator will automatically detect these changes and initiate the upg
 > policy setting turned off. For more info, see [Sensor update and uninstallation for DaemonSet sensor versions 7.33
 > and lower](https://falcon.crowdstrike.com/documentation/anchor/sc632f2e).
 
-## Migrating from NodeSensor/Admission to ClusterGuard
+## Migrate to FalconClusterGuard
 
-If your existing `FalconDeployment` uses `deployNodeSensor`, `deployAdmissionController`, or `deployImageAnalyzer`, you should migrate to `deployClusterGuard`. FalconClusterGuard combines the node sensor, the Cluster Guard Controller (which replaces the admission controller), and the image analyzer into a single resource with a unified configuration.
+FalconClusterGuard replaces `deployNodeSensor`, `deployAdmissionController`, and `deployImageAnalyzer` with one resource that runs the node sensor, the Cluster Guard Controller (which replaces the admission controller), and the image analyzer. A migration script converts your existing manifests.
 
-### Automated migration
+> [!IMPORTANT]
+> - No Falcon node sensor runs between the removal of the FalconNodeSensor and the start of the FalconClusterGuard node sensor.
+> - Change all four deploy flags in the same apply. The API server rejects a FalconDeployment that sets `deployClusterGuard: true` while a legacy deploy flag is still `true`.
+> - To keep the existing Agent IDs (AIDs), set `falconNodeSensor.node.disableCleanup: true`. Otherwise deleting the FalconNodeSensor removes `/opt/CrowdStrike` from each node and the sensors register with new AIDs. The script always sets it, and the operator applies it before deleting the FalconNodeSensor.
 
-A migration script is provided that accepts any mix of Falcon CRD manifests — a FalconDeployment, individual CRs (FalconNodeSensor, FalconAdmission, FalconContainer, FalconImageAnalyzer), or both — and produces a single FalconDeployment with FalconClusterGuard configuration:
+### Before you begin
 
-```sh
-# Migrate an existing FalconDeployment
-scripts/.venv/bin/python3 scripts/migration/migrate_to_clusterguard.py your-fd.yaml -o migrated.yaml
+- Upgrade the Falcon Operator to a release that supports FalconClusterGuard. See [Install the Falcon Operator](#install-the-falcon-operator).
+- FalconClusterGuard does not mirror images. It supports only two registry types:
 
-# Assemble individual CRs into a FalconDeployment with FCG migration
-scripts/.venv/bin/python3 scripts/migration/migrate_to_clusterguard.py node-sensor.yaml admission.yaml -o fd.yaml
+  | Registry type | Description |
+  |:---|:---|
+  | `crowdstrike` (default) | Pulls from the CrowdStrike registry. The operator creates the image pull secret. |
+  | `private` | Pulls from your registry. Set `falconClusterGuard.image` and `falconClusterGuard.imagePullSecrets`. |
 
-# Mix: FalconDeployment takes precedence, standalone CRs fill gaps
-scripts/.venv/bin/python3 scripts/migration/migrate_to_clusterguard.py fd.yaml container.yaml -o migrated.yaml
+  If you used `acr`, `ecr`, `gcr`, or `openshift`, mirror the Cluster Guard image yourself first, for example with [falcon-container-sensor-pull](https://github.com/CrowdStrike/falcon-scripts/tree/main/bash/containers/falcon-container-sensor-pull).
+- If you keep `deployContainerSensor: true`, the FalconContainer must not use the FalconClusterGuard install namespace. Otherwise FalconClusterGuard does not install.
+- Create a Python virtual environment for the script:
 
-# Override the FCG image and pull policy
-scripts/.venv/bin/python3 scripts/migration/migrate_to_clusterguard.py fd.yaml \
-  --fcg-image-override my-registry/falcon-clusterguard:1.0 \
-  --fcg-image-pull-policy Always \
-  -o migrated.yaml
-```
+  ```sh
+  python3 -m venv scripts/.venv
+  scripts/.venv/bin/pip install ruamel.yaml
+  ```
 
-When a FalconDeployment and standalone CRs are provided together, the FalconDeployment always takes precedence. A standalone CR is only merged in when the FD's corresponding `deploy*` flag is `false`; a missing flag takes its CRD default. For example, if the FalconDeployment has `deployNodeSensor: true` or leaves it out, a standalone FalconNodeSensor file is ignored.
+### Migrate with the script
 
-| Flag | Effect |
+1. Get your current manifests: the FalconDeployment, and any FalconNodeSensor, FalconAdmission, FalconImageAnalyzer, or FalconContainer you created on its own. For example:
+
+   ```sh
+   kubectl get falcondeployment falcon -o yaml > fd.yaml
+   ```
+
+2. Run the script. Without files, it starts a guided wizard.
+
+   ```sh
+   # Guided wizard
+   scripts/.venv/bin/python3 scripts/migration/migrate_to_clusterguard.py
+
+   # One or more manifests, in any mix of kinds
+   scripts/.venv/bin/python3 scripts/migration/migrate_to_clusterguard.py fd.yaml -o migrated.yaml
+   ```
+
+   When you pass a FalconDeployment with standalone CRs, a standalone CR fills in only a component that the FalconDeployment does not deploy.
+
+   | Flag | Effect |
+   |:---|:---|
+   | `-o, --output PATH` | Output file. Default: `falcon-deployment.yaml` |
+   | `--name NAME` | `metadata.name` of the output. Default: `falcon`. Ignored when the input has a FalconDeployment |
+   | `--fcg-image-override URI` | Sets `falconClusterGuard.image` and `registry.type: private` |
+   | `--fcg-image-pull-policy POLICY` | Sets `falconClusterGuard.imagePullPolicy` |
+   | `--admission-control BOOL` | Sets `falconClusterGuard.controller.admissionControlEnabled` |
+   | `--image-analyzer BOOL` | Sets `falconClusterGuard.imageAnalyzer.enabled` |
+   | `-i, --interactive` | Starts the wizard |
+
+3. Review the warnings and the output. Each warning names a field that needs your attention; see [Field mapping](#field-mapping).
+
+4. Apply the migrated FalconDeployment:
+
+   ```sh
+   kubectl apply -f migrated.yaml
+   ```
+
+   The operator deletes the FalconNodeSensor, FalconAdmission, and FalconImageAnalyzer it created. Delete any that you created yourself. FalconClusterGuard installs once none of them, or the resources they created, remain.
+
+5. Until then, the FalconClusterGuard `Success` condition is `False` and names what it is waiting for:
+
+   ```sh
+   kubectl get falconclusterguard -o jsonpath='{.items[*].status.conditions[?(@.type=="Success")].message}'
+   ```
+
+### Field mapping
+
+The script sets `deployClusterGuard: true` and the legacy deploy flags to `false`, and maps each deployed component:
+
+| From | To |
 |:---|:---|
-| `--name NAME` | Set `metadata.name` for the output FalconDeployment (default: `falcon`; ignored if a FalconDeployment is in the input) |
-| `-o, --output PATH` | Write output to this file (default: `falcon-deployment.yaml`) |
-| `--fcg-image-override URI` | Set `falconClusterGuard.image` and `registry.type` to `private` |
-| `--fcg-image-pull-policy POLICY` | Set `falconClusterGuard.imagePullPolicy` (`Always`, `IfNotPresent`, `Never`) |
-| `--admission-control BOOL` | Set `falconClusterGuard.controller.admissionControlEnabled` (`true`/`false`) |
-| `--image-analyzer BOOL` | Set `falconClusterGuard.imageAnalyzer.enabled` (`true`/`false`) |
-| `-i, --interactive` | Run the guided migration wizard (the default when no files are given) |
+| Most `falconNodeSensor.node.*` fields | `falconClusterGuard.nodeSensor.*` |
+| Most `falconAdmission.admissionConfig.*` fields | `falconClusterGuard.controller.*` |
+| `falconAdmission.resourcequota.pods` | `falconClusterGuard.controller.resourceQuotaPods` |
+| `falconImageAnalyzer.imageAnalyzerConfig.*`, `nodeAffinity`, `tolerations` | `falconClusterGuard.imageAnalyzer.*` |
+| Each component's `installNamespace`, `falcon`, cluster name, image pull policy, and image pull secrets | `falconClusterGuard.*` |
+| `falcon_api`, `falconSecret` | The FalconDeployment's top-level `falcon_api` and `falconSecret` |
+| `falconAdmission.registry`, `falconImageAnalyzer.registry`, or the FalconDeployment `registry` | `falconClusterGuard.registry`. `acr`, `ecr`, `gcr`, and `openshift` become `private`. The FalconDeployment `registry` is kept for the container sensor |
+| `deployNodeSensor: false` | `falconClusterGuard.nodeSensor.enabled: false` |
+| `deployAdmissionController: true` | `falconClusterGuard.controller.admissionControlEnabled: true`, unless set. FalconAdmission enables admission control by default; FalconClusterGuard does not |
+| `deployImageAnalyzer: true` | `falconClusterGuard.imageAnalyzer.enabled: true` |
 
-The script requires a Python virtual environment with `ruamel.yaml`. Create one if it does not exist:
+A component's `falcon_api` or `falconSecret` value replaces the FalconDeployment's. When components set different values for a shared field, the node sensor's value wins, then the admission controller's, then the image analyzer's. A deploy flag missing from the input takes its CRD default: `deployContainerSensor` is `false`, the others are `true`. The configuration of a component that is not deployed is dropped.
 
-```sh
-python3 -m venv scripts/.venv
-scripts/.venv/bin/pip install ruamel.yaml
-```
+These fields have no direct equivalent:
 
-### What the migration does
-
-1. Sets `deployClusterGuard: true`
-2. Sets `deployNodeSensor: false`, `deployAdmissionController: false`, and `deployImageAnalyzer: false`. A deploy flag missing from the input takes its CRD default: `deployContainerSensor` is `false`, the others are `true`. For example, a FalconDeployment without `deployNodeSensor` is migrated with the FalconClusterGuard node sensor enabled, and one with a `falconContainerSensor` section but no `deployContainerSensor` keeps the container sensor off.
-3. Copies `falconNodeSensor`, `falconAdmission`, and `falconImageAnalyzer` configuration, if enabled, into the appropriate `falconClusterGuard` fields:
-   - `falcon_api` and `falconSecret` are moved to the FalconDeployment's top-level `falcon_api` and `falconSecret`, never under `falconClusterGuard`. The Falcon Operator passes the top-level values to FalconClusterGuard. They are merged key by key, the same way the Falcon Operator merges them: a deployed component's value replaces the FalconDeployment's, and when two deployed components set different values the node sensor wins, then the admission controller, then the image analyzer. Credentials of a component that was not deployed are skipped with a warning. The CRD defaults that exported manifests always contain, such as `falconSecret.enabled: false`, never replace a configured value. If the container sensor is deployed, the script warns when a top-level credential changes, because the container sensor reads them too.
-   - `installNamespace` and `falcon` are promoted to `falconClusterGuard` top-level fields. `falcon` is merged key by key and skips the CRD defaults `apd: false` and `trace: none`. When more than one component sets one of these fields, the node sensor wins, then the admission controller, then the image analyzer.
-   - The image pull policy and image pull secrets of each component are promoted to `falconClusterGuard.imagePullPolicy` and `falconClusterGuard.imagePullSecrets`, using the same precedence.
-   - `falconNodeSensor.node.*` fields (tolerations, resources, backend, etc.) are mapped to `falconClusterGuard.nodeSensor.*`
-   - `falconAdmission.admissionConfig.*` fields and `falconAdmission.clusterName` are mapped to `falconClusterGuard.controller.*`, and `falconAdmission.resourcequota.pods` is mapped to `falconClusterGuard.controller.resourceQuotaPods`
-   - `falconImageAnalyzer.imageAnalyzerConfig.*`, `nodeAffinity`, and `tolerations` are mapped to `falconClusterGuard.imageAnalyzer.*`
-   - `falconAdmission.registry` or `falconImageAnalyzer.registry` is translated into `falconClusterGuard.registry`. If neither is set, the FalconDeployment's own `registry` is translated instead, but only when the admission controller or image analyzer was deployed. The FalconDeployment's `registry` is kept for the container sensor.
-4. Sets `falconClusterGuard.nodeSensor.enabled: false` if the node sensor was not deployed, and `falconClusterGuard.imageAnalyzer.enabled: true` if the image analyzer was deployed.
-5. Sets `falconClusterGuard.controller.admissionControlEnabled: true` if the admission controller was deployed and the setting was not configured. FalconAdmission enables admission control by default, but FalconClusterGuard does not.
-6. Replaces `falconNodeSensor` with only `node.disableCleanup: true`, so the FalconClusterGuard node sensor keeps the existing Agent IDs. See [Cutover](#cutover).
-
-### Fields that require manual attention
-
-The script warns about fields with no direct equivalent:
-- `falconNodeSensor.node.image`, `falconAdmission.image`, and `falconImageAnalyzer.image` — skipped. FalconClusterGuard runs every component from one Cluster Guard (`falcon-clusterguard`) image, so a component image cannot be reused. To use a mirrored image, set `falconClusterGuard.image` or pass `--fcg-image-override`.
-- `falconNodeSensor.node.version`, `falconAdmission.version`, and `falconImageAnalyzer.version` — skipped. Set `falconClusterGuard.version` to pin the Cluster Guard version.
-- `falconNodeSensor.falcon.cloud` — skipped. FalconClusterGuard has no `falcon.cloud`; set the FalconDeployment's `falcon_api.cloud_region` instead.
-- `falconNodeSensor.internal` — no equivalent in FalconClusterGuard
-- `falconAdmission.resourcequota.pods` — skipped if it is not an integer
-- `falconAdmission.admissionConfig.deployWatcher: false` — the Cluster Guard Controller always runs the watcher container, so the script sets `controller.watcherEnabled`, `snapshotsEnabled`, and `configMapWatcherEnabled` to `false` instead
-- `falconImageAnalyzer.imageAnalyzerConfig.kac` — no equivalent in FalconClusterGuard
-- `registry` types other than `crowdstrike` — see the registry note below
-- `registry.tls` and `registry.acr_name` — no equivalent in FalconClusterGuard. The container runtime on each node pulls the Cluster Guard image, so configure registry CAs there.
-
-### Image registry changes
-
-FalconClusterGuard does **not** support operator-managed image mirroring. The previous `FalconAdmission` resource supported registry types `acr`, `ecr`, `gcr`, and `openshift`, where the operator would automatically pull the sensor image from CrowdStrike and push it to your cloud registry. FalconClusterGuard only supports two registry modes:
-
-| Registry Type | Description |
+| Field | What to do |
 |:---|:---|
-| `crowdstrike` (default) | Pull images directly from the CrowdStrike registry. The operator creates an image pull secret on your behalf. |
-| `private` | Pull images from a private registry you manage. You must set `falconClusterGuard.image` and `falconClusterGuard.imagePullSecrets` yourself. |
+| `image` and `version` of any component | Every component runs from one Cluster Guard image. Set `falconClusterGuard.image` (or pass `--fcg-image-override`) or `falconClusterGuard.version` |
+| `falconNodeSensor.falcon.cloud` | Set the FalconDeployment's `falcon_api.cloud_region` |
+| `registry.tls`, `registry.acr_name` | Configure registry CAs in each node's container runtime, which pulls the Cluster Guard image |
+| `falconAdmission.admissionConfig.deployWatcher: false` | The watcher container always runs. The script sets `controller.watcherEnabled`, `snapshotsEnabled`, and `configMapWatcherEnabled` to `false` instead |
+| `falconNodeSensor.node.backend` | The sensor always uses eBPF |
+| `falconNodeSensor.node.advanced`, `falconNodeSensor.internal`, `falconImageAnalyzer.imageAnalyzerConfig.kac` | None |
 
-The migration script automatically maps `crowdstrike` → `crowdstrike` and `acr`/`ecr`/`gcr`/`openshift` → `private`, with a warning.
+### Migrate manually
 
-If you were relying on operator-managed image mirroring, you will need to mirror the Cluster Guard image to your registry yourself before deploying FalconClusterGuard. CrowdStrike provides container image pull scripts for this purpose:
-
-- [falcon-container-sensor-pull](https://github.com/CrowdStrike/falcon-scripts/tree/main/bash/containers/falcon-container-sensor-pull)
-
-### Manual migration
-
-If you prefer to migrate manually:
+Apply the [field mapping](#field-mapping) yourself. For example:
 
 ```yaml
 # Before
@@ -411,7 +427,7 @@ spec:
     admissionConfig:
       failurePolicy: Ignore
 
-# After (recommended)
+# After
 spec:
   deployClusterGuard: true
   deployNodeSensor: false
@@ -419,7 +435,6 @@ spec:
   deployImageAnalyzer: false
   falconNodeSensor:
     node:
-      # Keeps the existing Agent IDs; see Cutover.
       disableCleanup: true
   falconClusterGuard:
     installNamespace: falcon-system
@@ -429,27 +444,11 @@ spec:
           operator: Exists
           effect: NoSchedule
     controller:
-      # FalconAdmission enabled admission control by default; FalconClusterGuard does not.
       admissionControlEnabled: true
       failurePolicy: Ignore
 ```
 
-For the full FalconClusterGuard configuration reference, see [FalconClusterGuard Custom Resource](https://github.com/CrowdStrike/falcon-operator/tree/main/docs/resources/clusterguard/README.md).
-
-### Cutover
-
-When you apply the migrated FalconDeployment, the operator deletes the FalconNodeSensor, FalconAdmission, and FalconImageAnalyzer resources it created and creates the FalconClusterGuard resource. FalconClusterGuard installs once no FalconNodeSensor, FalconAdmission, or FalconImageAnalyzer remains in the cluster and the resources they created are gone. Delete any that the FalconDeployment did not create yourself. No Falcon node sensor runs between the removal of the FalconNodeSensor and the start of the FalconClusterGuard node sensor.
-
-While it waits, the FalconClusterGuard `Success` condition is `False` and names what it is waiting for. To watch the cutover, run:
-
-```sh
-kubectl get falconnodesensors,namespaces
-kubectl get falconclusterguard -o jsonpath='{.items[*].status.conditions[?(@.type=="Success")].message}'
-```
-
-Deleting the FalconNodeSensor runs node cleanup, which removes `/opt/CrowdStrike` from each node, so the FalconClusterGuard node sensor registers with new Agent IDs (AIDs). To keep the existing AIDs, set `falconNodeSensor.node.disableCleanup: true` in the migrated FalconDeployment, as in the example above; the migration script always sets it. When `deployClusterGuard` is `true`, the operator sets it on the FalconNodeSensor before deleting it, so it can go in the same apply that sets `deployNodeSensor: false`. Change all four deploy flags in the same apply or patch; the API server rejects a FalconDeployment that sets `deployClusterGuard: true` while a legacy flag is still `true`.
-
-If you keep `deployContainerSensor: true` and the FalconContainer uses the FalconClusterGuard install namespace, FalconClusterGuard does not install. Set `falconClusterGuard.installNamespace` to a different namespace.
+For every FalconClusterGuard option, see the [FalconClusterGuard reference](https://github.com/CrowdStrike/falcon-operator/tree/main/docs/resources/clusterguard/README.md).
 
 ## Uninstall all Falcon components
 
