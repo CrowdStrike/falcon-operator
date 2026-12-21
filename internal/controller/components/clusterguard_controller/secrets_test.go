@@ -64,6 +64,9 @@ func TestReconcileTLSSecretDNSNames(t *testing.T) {
 			if got := certDNSNames(t, s.Data["tls.crt"]); !slices.Equal(got, tt.want) {
 				t.Errorf("DNSNames = %v, want %v", got, tt.want)
 			}
+			if got := s.Labels["app"]; got != pkgcommon.FalconAdmissionServiceApp {
+				t.Errorf("Secret label app = %q, want %q", got, pkgcommon.FalconAdmissionServiceApp)
+			}
 		})
 	}
 }

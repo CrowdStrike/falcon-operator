@@ -98,9 +98,10 @@ func (a *ClusterGuardController) reconcileTLSSecret(ctx context.Context) (*corev
 }
 
 // tlsSecretLabels returns the labels of the admission webhook TLS Secret, in both self-signed and cert-manager mode.
+// IAR finds the KAC CA by app=falcon-kac, the same selector it uses for the webhook Service.
 func (a *ClusterGuardController) tlsSecretLabels() map[string]string {
 	l := pkgcommon.CRLabels("secret", pkgcommon.ClusterGuardControllerTLSSecretName, pkgcommon.ClusterGuardControllerComponentName)
-	l["app"] = pkgcommon.ClusterGuardServiceApp
+	l["app"] = pkgcommon.FalconAdmissionServiceApp
 	return a.withAppLabels(l)
 }
 
@@ -130,7 +131,7 @@ func (a *ClusterGuardController) WebhookCertificate() *certv1.Certificate {
 			DNSNames:   dnsNames, // [RFC 5280 §4.2.1.6]
 			Duration:   &metav1.Duration{Duration: time.Duration(a.tlsValidityDays()) * 24 * time.Hour},
 			SecretName: name,
-			// Keeps the Secret in the manager cache and the KAC pod selector labels it has in self-signed mode.
+			// Keeps the Secret in the manager cache and findable by IAR, as in self-signed mode.
 			SecretTemplate: &certv1.CertificateSecretTemplate{Labels: a.tlsSecretLabels()},
 			IssuerRef:      components.IssuerRef(a.cfg.CertManager),
 			// keyUsage [RFC 5280 §4.2.1.3] and extKeyUsage serverAuth [RFC 5280 §4.2.1.12], as in self-signed mode.

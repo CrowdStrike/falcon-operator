@@ -75,8 +75,8 @@ func TestWebhookCertificate(t *testing.T) {
 				t.Fatal("SecretTemplate is nil")
 			}
 			labels := cert.Spec.SecretTemplate.Labels
-			if labels["app"] != pkgcommon.ClusterGuardServiceApp {
-				t.Errorf("secretTemplate labels %v lack app=%s", labels, pkgcommon.ClusterGuardServiceApp)
+			if labels["app"] != pkgcommon.FalconAdmissionServiceApp {
+				t.Errorf("secretTemplate labels %v lack app=%s", labels, pkgcommon.FalconAdmissionServiceApp)
 			}
 			if !k8sutils.IsCached(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Labels: labels}}) {
 				t.Errorf("a Secret with secretTemplate labels %v is outside the manager cache", labels)
