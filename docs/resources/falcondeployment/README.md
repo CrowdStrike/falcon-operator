@@ -326,6 +326,7 @@ FalconClusterGuard replaces `deployNodeSensor`, `deployAdmissionController`, and
 
   If you used `acr`, `ecr`, `gcr`, or `openshift`, mirror the Cluster Guard image yourself first, for example with [falcon-container-sensor-pull](https://github.com/CrowdStrike/falcon-scripts/tree/main/bash/containers/falcon-container-sensor-pull).
 - If you keep `deployContainerSensor: true`, the FalconContainer must not use the FalconClusterGuard install namespace. Otherwise FalconClusterGuard does not install.
+- If your cluster enforces NetworkPolicy, allow the node sensor to reach the Cluster Guard Controller. See [Network Requirements](https://github.com/CrowdStrike/falcon-operator/tree/main/docs/resources/clusterguard/README.md#network-requirements).
 - Create a Python virtual environment for the script:
 
   ```sh

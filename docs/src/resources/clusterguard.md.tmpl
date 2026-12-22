@@ -287,6 +287,35 @@ kubectl create secret generic falcon-secrets -n $FALCON_SECRET_NAMESPACE \
 
 {{ template "proxy.tmpl" . }}
 
+### Network Requirements
+
+If your cluster enforces NetworkPolicy, allow the connections below. The operator does not create NetworkPolicies.
+
+#### Ingress
+
+| Destination pod | Port | From | Purpose |
+|:---|:---|:---|:---|
+| Cluster Guard Controller | `50051` | Node sensor on every node | Kubernetes metadata over gRPC with mutual TLS |
+| Cluster Guard Controller | `4443` | kube-apiserver, Image Analyzer, kubelet | Admission webhook, install guard, scan results, probes |
+| Cluster Guard Controller | `4080` | kubelet | Watcher probes |
+| Image Analyzer | `8001` | Cluster Guard Controller | Image scan requests |
+
+These are pod ports, not Service ports. The node sensor uses `hostNetwork: true`, so allow it by node address rather than by pod or namespace selector. kube-apiserver calls the admission webhook from the control plane, so allow `4443` from any source.
+
+#### Egress
+
+| Source | Destination | Port |
+|:---|:---|:---|
+| Cluster Guard Controller, Image Analyzer | Cluster DNS | `53` TCP/UDP |
+| Cluster Guard Controller, Image Analyzer | kube-apiserver | Usually `443` or `6443` |
+| Cluster Guard Controller | CrowdStrike cloud, or your proxy | `443`, or the proxy port |
+| Image Analyzer | [CrowdStrike API and upload servers](https://github.com/CrowdStrike/falcon-helm/blob/main/helm-charts/falcon-image-analyzer/README.md#allow-traffic-to-crowdstrike-servers) for your region, or your proxy | `443`, or the proxy port |
+| Image Analyzer | Every registry that hosts an image running in the cluster | `443`, or the registry's port |
+| Image Analyzer | Cluster Guard Controller pod | `4443` |
+| Cluster Guard Controller | Image Analyzer pod | `8001` |
+
+The node sensor uses the node's network, so it is not subject to NetworkPolicy. The node must reach the CrowdStrike cloud, or your proxy.
+
 ### Using cert-manager
 
 By default the operator creates and signs the Falcon Cluster Guard certificates itself. To have [cert-manager](https://cert-manager.io) issue them instead, set `certManager.enabled` and point `certManager.issuerRef` at an Issuer or ClusterIssuer:
