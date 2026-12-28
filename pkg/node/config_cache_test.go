@@ -136,6 +136,30 @@ func TestSensorEnvVars(t *testing.T) {
 	}
 }
 
+func TestSensorEnvVarsSplitsSensitiveKeys(t *testing.T) {
+	ns := falconv1alpha1.FalconNodeSensor{}
+	ns.Spec.Falcon.PToken = "0123abcd"
+	testConfig := ConfigCache{cid: falconCID, nodesensor: &ns}
+
+	env := testConfig.SensorEnvVars()
+	if v, ok := env["FALCONCTL_OPT_PROVISIONING_TOKEN"]; ok {
+		t.Errorf("SensorEnvVars() contains FALCONCTL_OPT_PROVISIONING_TOKEN=%q, want it only in SensitiveEnvVars()", v)
+	}
+	if env["FALCONCTL_OPT_CID"] != falconCID {
+		t.Errorf("SensorEnvVars() lost the non-sensitive keys: %v", env)
+	}
+
+	sensitive := testConfig.SensitiveEnvVars()
+	if diff := cmp.Diff(map[string][]byte{"FALCONCTL_OPT_PROVISIONING_TOKEN": []byte("0123abcd")}, sensitive); diff != "" {
+		t.Errorf("SensitiveEnvVars() mismatch (-want +got): %s", diff)
+	}
+
+	// Calling twice must give the same answer; the split must not consume state.
+	if _, ok := testConfig.SensitiveEnvVars()["FALCONCTL_OPT_PROVISIONING_TOKEN"]; !ok {
+		t.Errorf("SensitiveEnvVars() not repeatable")
+	}
+}
+
 func TestNewConfigCache(t *testing.T) {
 	want := ConfigCache{cid: falconCID, nodesensor: &falconNode}
 

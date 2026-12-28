@@ -9,6 +9,7 @@ import (
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	"github.com/crowdstrike/falcon-operator/internal/controller/assets"
+	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/falcon-operator/pkg/falcon_api"
 	"github.com/go-logr/logr"
@@ -22,8 +23,15 @@ func (r *FalconContainerReconciler) reconcileRegistryCABundleConfigMap(ctx conte
 	return r.reconcileGenericConfigMap(registryCABundleConfigMapName, r.newCABundleConfigMap, ctx, log, falconContainer)
 }
 
-func (r *FalconContainerReconciler) reconcileConfigMap(ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer) (*corev1.ConfigMap, error) {
-	return r.reconcileGenericConfigMap(injectorConfigMapName, r.newConfigMap, ctx, log, falconContainer)
+// reconcileConfigMap syncs the injector ConfigMap and returns the sensitive keys split out of its configuration, which
+// belong in the Secret synced by reconcileSensitiveSecret.
+func (r *FalconContainerReconciler) reconcileConfigMap(ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer) (map[string][]byte, error) {
+	configMap, sensitive, err := r.newConfigMap(ctx, log, falconContainer)
+	if err != nil {
+		return nil, fmt.Errorf("unable to render expected configmap: %v", err)
+	}
+	_, err = r.applyConfigMap(ctx, log, falconContainer, configMap)
+	return sensitive, err
 }
 
 func (r *FalconContainerReconciler) reconcileGenericConfigMap(name string, genFunc func(context.Context, logr.Logger, *falconv1alpha1.FalconContainer) (*corev1.ConfigMap, error), ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer) (*corev1.ConfigMap, error) {
@@ -31,8 +39,14 @@ func (r *FalconContainerReconciler) reconcileGenericConfigMap(name string, genFu
 	if err != nil {
 		return configMap, fmt.Errorf("unable to render expected configmap: %v", err)
 	}
+	return r.applyConfigMap(ctx, log, falconContainer, configMap)
+}
+
+// applyConfigMap creates the ConfigMap, or updates it when its Data has drifted.
+func (r *FalconContainerReconciler) applyConfigMap(ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer, configMap *corev1.ConfigMap) (*corev1.ConfigMap, error) {
+	name := configMap.Name
 	existingConfigMap := &corev1.ConfigMap{}
-	err = common.GetNamespacedObject(ctx, r.Client, r.Reader, types.NamespacedName{Name: name, Namespace: falconContainer.Spec.InstallNamespace}, existingConfigMap)
+	err := common.GetNamespacedObject(ctx, r.Client, r.Reader, types.NamespacedName{Name: name, Namespace: falconContainer.Spec.InstallNamespace}, existingConfigMap)
 	if err != nil {
 		if errors.IsNotFound(err) {
 			if err = ctrl.SetControllerReference(falconContainer, configMap, r.Scheme); err != nil {
@@ -50,6 +64,13 @@ func (r *FalconContainerReconciler) reconcileGenericConfigMap(name string, genFu
 
 }
 
+// reconcileSensitiveSecret syncs the Secret holding the sensitive keys of the injector configuration and returns its
+// resourceVersion, which reconcileDeployment records on the pod template so that a credential change rolls the pods.
+func (r *FalconContainerReconciler) reconcileSensitiveSecret(ctx context.Context, falconContainer *falconv1alpha1.FalconContainer, sensitive map[string][]byte) (string, error) {
+	return k8sutils.SyncSensitiveSecret(ctx, r.Client, r.Reader, r.Scheme, falconContainer,
+		injectorConfigMapName, falconContainer.Spec.InstallNamespace, common.FalconSidecarSensor, sensitive)
+}
+
 func (r *FalconContainerReconciler) newCABundleConfigMap(ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer) (*corev1.ConfigMap, error) {
 	data := make(map[string]string)
 	if falconContainer.Spec.Registry.TLS.CACertificate != "" {
@@ -60,7 +81,10 @@ func (r *FalconContainerReconciler) newCABundleConfigMap(ctx context.Context, lo
 	return &corev1.ConfigMap{}, fmt.Errorf("unable to determine contents of Registry TLS CACertificate attribute")
 }
 
-func (r *FalconContainerReconciler) newConfigMap(ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer) (*corev1.ConfigMap, error) {
+// newConfigMap builds the injector ConfigMap together with the sensitive keys of its configuration. They are kept out
+// of the ConfigMap so that anyone who can read ConfigMaps cannot read them, and belong in the Secret synced by
+// reconcileSensitiveSecret.
+func (r *FalconContainerReconciler) newConfigMap(ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer) (*corev1.ConfigMap, map[string][]byte, error) {
 	data := common.MakeSensorEnvMap(falconContainer.Spec.Falcon)
 	data["CP_NAMESPACE"] = falconContainer.Spec.InstallNamespace
 	data["FALCON_INJECTOR_LISTEN_PORT"] = strconv.Itoa(int(*falconContainer.Spec.Injector.ListenPort))
@@ -92,7 +116,7 @@ func (r *FalconContainerReconciler) newConfigMap(ctx context.Context, log logr.L
 	if cid == "" && falconContainer.Spec.FalconAPI != nil {
 		cid, err = falcon_api.FalconCID(ctx, falconContainer.Spec.FalconAPI.CID, falconContainer.Spec.FalconAPI.ApiConfig())
 		if err != nil {
-			return &corev1.ConfigMap{}, fmt.Errorf("unable to determine Falcon customer ID (CID): %v", err)
+			return &corev1.ConfigMap{}, nil, fmt.Errorf("unable to determine Falcon customer ID (CID): %v", err)
 		}
 	}
 	data["FALCONCTL_OPT_CID"] = cid
@@ -141,5 +165,8 @@ func (r *FalconContainerReconciler) newConfigMap(ctx context.Context, log logr.L
 		}
 	}
 
-	return assets.SensorConfigMap(injectorConfigMapName, falconContainer.Spec.InstallNamespace, common.FalconSidecarSensor, data), nil
+	// Split last, so that a sensitive key set through additionalEnvironmentVariables also ends up in the Secret.
+	sensitive := common.SplitSensitiveEnv(data)
+
+	return assets.SensorConfigMap(injectorConfigMapName, falconContainer.Spec.InstallNamespace, common.FalconSidecarSensor, data), sensitive, nil
 }

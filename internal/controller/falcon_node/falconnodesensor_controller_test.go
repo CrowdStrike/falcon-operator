@@ -348,8 +348,15 @@ var _ = Describe("FalconNodeSensor controller", func() {
 				Expect(nodeSensorDaemonSet).To(haveContainerNamed(expectedNodeSensorContainerName))
 				Expect(nodeSensorDaemonSet).To(haveContainerWithConfigMapEnvFrom(expectedNodeSensorContainerName, NodeSensorName+"-config"))
 				Expect(nodeSensorConfigMap.Data["FALCONCTL_OPT_CID"]).To(Equal(falconCID))
-				Expect(nodeSensorConfigMap.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]).To(Equal(provisioningToken))
+				Expect(nodeSensorConfigMap.Data).NotTo(HaveKey("FALCONCTL_OPT_PROVISIONING_TOKEN"))
 				Expect(nodeSensorConfigMap.Data["FALCONCTL_OPT_CLOUD"]).To(Equal(cloudRegion))
+
+				sensitiveSecret := &corev1.Secret{}
+				err = k8sClient.Get(ctx, types.NamespacedName{Name: NodeSensorName + "-config-secret", Namespace: sensorNamespacedName.Namespace}, sensitiveSecret)
+				if err != nil {
+					return fmt.Errorf("failed to get nodeSensor sensitive secret: %w", err)
+				}
+				Expect(string(sensitiveSecret.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"])).To(Equal(provisioningToken))
 
 				return nil
 			}, 10*time.Second, time.Second).Should(Succeed())
@@ -357,6 +364,193 @@ var _ = Describe("FalconNodeSensor controller", func() {
 			By("Cleaning up the test specific resources")
 			err = k8sClient.Delete(ctx, testSecret)
 			Expect(err).To(Not(HaveOccurred()))
+		})
+
+		Context("with a provisioning token", func() {
+			const provisioningToken = "0123abcd"
+			const cmKey = "FALCONCTL_OPT_PROVISIONING_TOKEN"
+
+			var reconciler *FalconNodeSensorReconciler
+			var cancelTracker func()
+
+			reconcileSensor := func(times int) {
+				for range times {
+					_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: sensorNamespacedName})
+					Expect(err).To(Not(HaveOccurred()))
+				}
+			}
+
+			getSecret := func() (*corev1.Secret, error) {
+				secret := &corev1.Secret{}
+				err := k8sClient.Get(ctx, types.NamespacedName{Name: NodeSensorName + "-config-secret", Namespace: sensorNamespacedName.Namespace}, secret)
+				return secret, err
+			}
+
+			sensorEnvFrom := func() []corev1.EnvFromSource {
+				ds := &appsv1.DaemonSet{}
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, ds)).To(Succeed())
+				for _, c := range ds.Spec.Template.Spec.Containers {
+					if c.Name == "falcon-node-sensor" {
+						return c.EnvFrom
+					}
+				}
+				Fail("falcon-node-sensor container not found")
+				return nil
+			}
+
+			hasSecretRef := func(envFrom []corev1.EnvFromSource) bool {
+				for _, e := range envFrom {
+					if e.SecretRef != nil && e.SecretRef.Name == NodeSensorName+"-config-secret" {
+						return true
+					}
+				}
+				return false
+			}
+
+			BeforeEach(func() {
+				tracker, cancel := sensorversion.NewTestTracker()
+				cancelTracker = cancel
+				reconciler = &FalconNodeSensorReconciler{
+					Client:  k8sClient,
+					Reader:  k8sReader,
+					Scheme:  k8sClient.Scheme(),
+					tracker: tracker,
+				}
+
+				By("Creating a FalconNodeSensor with a provisioning token")
+				falconNode := &falconv1alpha1.FalconNodeSensor{
+					ObjectMeta: metav1.ObjectMeta{Name: NodeSensorName, Namespace: sensorNamespacedName.Namespace},
+					Spec: falconv1alpha1.FalconNodeSensorSpec{
+						Falcon: falconv1alpha1.FalconUnified{
+							FalconSensor: falconv1alpha1.FalconSensor{CID: &falconCID, PToken: provisioningToken},
+						},
+						Node:             falconv1alpha1.FalconNodeSensorConfig{Image: "example.com/image:test"},
+						InstallNamespace: sensorNamespacedName.Namespace,
+					},
+				}
+				Expect(k8sClient.Create(ctx, falconNode)).To(Succeed())
+				reconcileSensor(5)
+			})
+
+			AfterEach(func() {
+				cancelTracker()
+			})
+
+			It("keeps the token out of the ConfigMap and in a Secret owned by the CR", func() {
+				cm := &corev1.ConfigMap{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: NodeSensorName + "-config", Namespace: sensorNamespacedName.Namespace}, cm)).To(Succeed())
+				Expect(cm.Data).NotTo(HaveKey(cmKey))
+				Expect(cm.Data["FALCONCTL_OPT_CID"]).To(Equal(falconCID))
+
+				secret, err := getSecret()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(secret.Data[cmKey])).To(Equal(provisioningToken))
+
+				cr := &falconv1alpha1.FalconNodeSensor{}
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, cr)).To(Succeed())
+				Expect(metav1.IsControlledBy(secret, cr)).To(BeTrue())
+			})
+
+			It("loads the Secret in the sensor container and never records the token in annotations", func() {
+				ds := &appsv1.DaemonSet{}
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, ds)).To(Succeed())
+				Expect(ds).To(haveContainerWithConfigMapEnvFrom("falcon-node-sensor", NodeSensorName+"-config"))
+				Expect(hasSecretRef(sensorEnvFrom())).To(BeTrue())
+
+				for _, annotations := range []map[string]string{ds.Annotations, ds.Spec.Template.Annotations} {
+					for k, v := range annotations {
+						Expect(k + v).NotTo(ContainSubstring(provisioningToken))
+					}
+				}
+			})
+
+			It("adds the Secret to a DaemonSet created by an older operator and moves the token out of the ConfigMap", func() {
+				By("Rewinding to what an older operator left behind: token in the ConfigMap, no Secret, no secretRef")
+				cm := &corev1.ConfigMap{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: NodeSensorName + "-config", Namespace: sensorNamespacedName.Namespace}, cm)).To(Succeed())
+				cm.Data[cmKey] = provisioningToken
+				Expect(k8sClient.Update(ctx, cm)).To(Succeed())
+
+				secret, err := getSecret()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(k8sClient.Delete(ctx, secret)).To(Succeed())
+
+				ds := &appsv1.DaemonSet{}
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, ds)).To(Succeed())
+				for i := range ds.Spec.Template.Spec.Containers {
+					ds.Spec.Template.Spec.Containers[i].EnvFrom = ds.Spec.Template.Spec.Containers[i].EnvFrom[:1]
+				}
+				Expect(k8sClient.Update(ctx, ds)).To(Succeed())
+				Expect(hasSecretRef(sensorEnvFrom())).To(BeFalse())
+
+				By("Reconciling")
+				reconcileSensor(2)
+
+				Expect(hasSecretRef(sensorEnvFrom())).To(BeTrue())
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: NodeSensorName + "-config", Namespace: sensorNamespacedName.Namespace}, cm)).To(Succeed())
+				Expect(cm.Data).NotTo(HaveKey(cmKey))
+				secret, err = getSecret()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(secret.Data[cmKey])).To(Equal(provisioningToken))
+			})
+
+			It("adds the Secret and restarts the pods when only the DaemonSet's envFrom is stale", func() {
+				pod := &corev1.Pod{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "sensor-pod",
+						Namespace: sensorNamespacedName.Namespace,
+						Labels:    common.CRLabels("daemonset", NodeSensorName, common.FalconKernelSensor),
+					},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "sensor", Image: "example.com/image:test"}}},
+				}
+				Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+
+				ds := &appsv1.DaemonSet{}
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, ds)).To(Succeed())
+				for i := range ds.Spec.Template.Spec.Containers {
+					ds.Spec.Template.Spec.Containers[i].EnvFrom = ds.Spec.Template.Spec.Containers[i].EnvFrom[:1]
+				}
+				Expect(k8sClient.Update(ctx, ds)).To(Succeed())
+				Expect(hasSecretRef(sensorEnvFrom())).To(BeFalse())
+
+				reconcileSensor(1)
+
+				Expect(hasSecretRef(sensorEnvFrom())).To(BeTrue())
+				Eventually(func() bool {
+					return errors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{}))
+				}, 6*time.Second, 500*time.Millisecond).Should(BeTrue())
+			})
+
+			It("restarts the sensor pods when only the token changes, and not otherwise", func() {
+				pod := &corev1.Pod{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "sensor-pod",
+						Namespace: sensorNamespacedName.Namespace,
+						Labels:    common.CRLabels("daemonset", NodeSensorName, common.FalconKernelSensor),
+					},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "sensor", Image: "example.com/image:test"}}},
+				}
+				Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+				podKey := client.ObjectKeyFromObject(pod)
+
+				By("Reconciling without changes leaves the pod alone")
+				reconcileSensor(2)
+				Expect(k8sClient.Get(ctx, podKey, &corev1.Pod{})).To(Succeed())
+
+				By("Changing only the provisioning token")
+				cr := &falconv1alpha1.FalconNodeSensor{}
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, cr)).To(Succeed())
+				cr.Spec.Falcon.PToken = "4567cdef"
+				Expect(k8sClient.Update(ctx, cr)).To(Succeed())
+				reconcileSensor(1)
+
+				secret, err := getSecret()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(secret.Data[cmKey])).To(Equal("4567cdef"))
+				Eventually(func() bool {
+					return errors.IsNotFound(k8sClient.Get(ctx, podKey, &corev1.Pod{}))
+				}, 6*time.Second, 500*time.Millisecond).Should(BeTrue())
+			})
 		})
 
 		It("should add annotations to service account when configured", func() {

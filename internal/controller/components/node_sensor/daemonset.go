@@ -164,6 +164,7 @@ func (n *NodeSensor) daemonSet() (*appsv1.DaemonSet, error) {
 				}, pkgcommon.OperatorMetaEnvVars()...),
 				EnvFrom: []corev1.EnvFromSource{
 					{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: pkgcommon.ClusterGuardNodeSensorConfigMapName}}},
+					k8sutils.SensitiveEnvFrom(pkgcommon.ClusterGuardNodeSensorConfigMapName),
 				},
 				VolumeMounts: []corev1.VolumeMount{
 					{Name: "cs-config", MountPath: pkgcommon.FalconConfigDir},
@@ -256,7 +257,7 @@ func (n *NodeSensor) daemonSet() (*appsv1.DaemonSet, error) {
 					Labels: podLabels,
 					Annotations: map[string]string{
 						pkgcommon.FalconContainerInjection: "disabled",
-						"checksum/config":                  pkgcommon.ConfigMapChecksum(n.configMap()),
+						"checksum/config":                  n.configChecksum(),
 					},
 				},
 				Spec: podSpec,

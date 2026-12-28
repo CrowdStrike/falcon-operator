@@ -285,8 +285,17 @@ var _ = Describe("FalconImageAnalyzer controller", func() {
 				Expect(imageAnalyzerDeployment).To(haveContainerNamed("falcon-image-analyzer"))
 				Expect(imageAnalyzerDeployment).To(haveContainerWithConfigMapEnvFrom("falcon-image-analyzer", falconImageAnalyzer.Name+"-config"))
 				Expect(imageAnalyzerConfigMap.Data["AGENT_CID"]).To(Equal(falconCID))
-				Expect(imageAnalyzerConfigMap.Data["AGENT_CLIENT_ID"]).To(Equal(clientId))
-				Expect(imageAnalyzerConfigMap.Data["AGENT_CLIENT_SECRET"]).To(Equal(clientSecret))
+				Expect(imageAnalyzerConfigMap.Data).NotTo(HaveKey("AGENT_CLIENT_ID"))
+				Expect(imageAnalyzerConfigMap.Data).NotTo(HaveKey("AGENT_CLIENT_SECRET"))
+
+				imageAnalyzerSecret := &corev1.Secret{}
+				err = k8sClient.Get(ctx, types.NamespacedName{Name: falconImageAnalyzer.Name + "-config-secret", Namespace: imageAnalyzerNamespacedName.Namespace}, imageAnalyzerSecret)
+				if err != nil {
+					return fmt.Errorf("failed to get imageAnalyzer sensitive secret: %w", err)
+				}
+				Expect(imageAnalyzerDeployment).To(haveContainerWithSecretEnvFrom("falcon-image-analyzer", falconImageAnalyzer.Name+"-config-secret"))
+				Expect(string(imageAnalyzerSecret.Data["AGENT_CLIENT_ID"])).To(Equal(clientId))
+				Expect(string(imageAnalyzerSecret.Data["AGENT_CLIENT_SECRET"])).To(Equal(clientSecret))
 
 				return nil
 			}, 10*time.Second, time.Second).Should(Succeed())

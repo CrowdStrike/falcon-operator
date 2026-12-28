@@ -84,7 +84,20 @@ func (cc *ConfigCache) GetPullToken(ctx context.Context) ([]byte, error) {
 	return pulltoken.CrowdStrike(ctx, cc.falconApiConfig)
 }
 
+// SensorEnvVars returns the sensor environment for the ConfigMap. The sensitive keys are left out; see SensitiveEnvVars.
 func (cc *ConfigCache) SensorEnvVars() map[string]string {
+	env := cc.sensorEnv()
+	common.SplitSensitiveEnv(env)
+	return env
+}
+
+// SensitiveEnvVars returns the sensitive sensor environment, which is kept in a Secret rather than the ConfigMap.
+func (cc *ConfigCache) SensitiveEnvVars() map[string][]byte {
+	return common.SplitSensitiveEnv(cc.sensorEnv())
+}
+
+// sensorEnv returns the full sensor environment, including the sensitive keys.
+func (cc *ConfigCache) sensorEnv() map[string]string {
 	sensorConfig := common.MakeSensorEnvMap(cc.nodesensor.Spec.Falcon.FalconSensor)
 	if cc.cid != "" {
 		sensorConfig["FALCONCTL_OPT_CID"] = cc.cid

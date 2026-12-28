@@ -335,7 +335,14 @@ var _ = Describe("FalconAdmission controller", func() {
 				Expect(admissionDeployment).To(haveContainerNamed("falcon-kac"))
 				Expect(admissionDeployment).To(haveContainerWithConfigMapEnvFrom("falcon-kac", configMapName))
 				Expect(admissionConfigMap.Data["FALCONCTL_OPT_CID"]).To(Equal(falconCID))
-				Expect(admissionConfigMap.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]).To(Equal(provisioningToken))
+				Expect(admissionConfigMap.Data).NotTo(HaveKey("FALCONCTL_OPT_PROVISIONING_TOKEN"))
+
+				sensitiveSecret := &corev1.Secret{}
+				err = k8sClient.Get(ctx, types.NamespacedName{Name: configMapName + "-secret", Namespace: admissionNamespacedName.Namespace}, sensitiveSecret)
+				if err != nil {
+					return fmt.Errorf("failed to get admission sensitive secret: %w", err)
+				}
+				Expect(string(sensitiveSecret.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"])).To(Equal(provisioningToken))
 
 				return nil
 			}, 10*time.Second, time.Second).Should(Succeed())
@@ -371,6 +378,157 @@ var _ = Describe("FalconAdmission controller", func() {
 			By("Cleaning up the test specific resources")
 			err = k8sClient.Delete(ctx, testSecret)
 			Expect(err).To(Not(HaveOccurred()))
+		})
+
+		Context("with a provisioning token", func() {
+			const provisioningToken = "0123abcd"
+			const tokenKey = "FALCONCTL_OPT_PROVISIONING_TOKEN"
+
+			var reconciler *FalconAdmissionReconciler
+
+			reconcileAdmission := func() {
+				_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: admissionNamespacedName})
+				Expect(err).To(Not(HaveOccurred()))
+			}
+
+			getDeployment := func() *appsv1.Deployment {
+				dep := &appsv1.Deployment{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: deploymentName, Namespace: namespaceName}, dep)).To(Succeed())
+				return dep
+			}
+
+			getSecret := func() (*corev1.Secret, error) {
+				secret := &corev1.Secret{}
+				err := k8sClient.Get(ctx, types.NamespacedName{Name: configMapName + "-secret", Namespace: namespaceName}, secret)
+				return secret, err
+			}
+
+			// containersMissingSecretRef lists the containers that load the sensor ConfigMap but not its Secret.
+			containersMissingSecretRef := func(dep *appsv1.Deployment) []string {
+				var missing []string
+				for _, c := range dep.Spec.Template.Spec.Containers {
+					loadsConfigMap, loadsSecret := false, false
+					for _, e := range c.EnvFrom {
+						loadsConfigMap = loadsConfigMap || (e.ConfigMapRef != nil && e.ConfigMapRef.Name == configMapName)
+						loadsSecret = loadsSecret || (e.SecretRef != nil && e.SecretRef.Name == configMapName+"-secret")
+					}
+					if loadsConfigMap && !loadsSecret {
+						missing = append(missing, c.Name)
+					}
+				}
+				return missing
+			}
+
+			// markPodReady creates a pod the way the Deployment would, so the reconcile proceeds to the restart check.
+			markPodReady := func() {
+				pod := &corev1.Pod{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "admission-pod",
+						Namespace: namespaceName,
+						Labels:    common.CRLabels("deployment", controllerName, common.FalconAdmissionController),
+					},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "falcon-kac", Image: admissionImage}}},
+				}
+				Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+				pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+				Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+			}
+
+			BeforeEach(func() {
+				reconciler = &FalconAdmissionReconciler{Client: k8sClient, Reader: k8sReader, Scheme: k8sClient.Scheme()}
+				falconAdmission.Spec.Falcon.PToken = provisioningToken
+				Expect(k8sClient.Create(ctx, falconAdmission)).To(Succeed())
+				reconcileAdmission()
+			})
+
+			It("keeps the token out of the ConfigMap and in a Secret owned by the CR", func() {
+				cm := &corev1.ConfigMap{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: configMapName, Namespace: namespaceName}, cm)).To(Succeed())
+				Expect(cm.Data).NotTo(HaveKey(tokenKey))
+				Expect(cm.Data["FALCONCTL_OPT_CID"]).To(Equal(falconCID))
+
+				secret, err := getSecret()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(secret.Data[tokenKey])).To(Equal(provisioningToken))
+
+				cr := &falconv1alpha1.FalconAdmission{}
+				Expect(k8sClient.Get(ctx, admissionNamespacedName, cr)).To(Succeed())
+				Expect(metav1.IsControlledBy(secret, cr)).To(BeTrue())
+			})
+
+			It("loads the Secret in every container that loads the ConfigMap and never records the token in annotations", func() {
+				dep := getDeployment()
+				Expect(dep).To(haveContainerWithConfigMapEnvFrom("falcon-kac", configMapName))
+				Expect(containersMissingSecretRef(dep)).To(BeEmpty())
+
+				for _, c := range dep.Spec.Template.Spec.Containers {
+					hasSecretRef := false
+					for _, e := range c.EnvFrom {
+						hasSecretRef = hasSecretRef || (e.SecretRef != nil && e.SecretRef.Name == configMapName+"-secret")
+					}
+					Expect(hasSecretRef).To(BeTrue(), "container %s", c.Name)
+				}
+
+				for _, annotations := range []map[string]string{dep.Annotations, dep.Spec.Template.Annotations} {
+					for k, v := range annotations {
+						Expect(k + v).NotTo(ContainSubstring(provisioningToken))
+					}
+				}
+			})
+
+			It("adds the Secret to a Deployment created by an older operator and moves the token out of the ConfigMap", func() {
+				By("Rewinding to what an older operator left behind: token in the ConfigMap, no Secret, no secretRef")
+				cm := &corev1.ConfigMap{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: configMapName, Namespace: namespaceName}, cm)).To(Succeed())
+				cm.Data[tokenKey] = provisioningToken
+				Expect(k8sClient.Update(ctx, cm)).To(Succeed())
+
+				secret, err := getSecret()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(k8sClient.Delete(ctx, secret)).To(Succeed())
+
+				dep := getDeployment()
+				for i := range dep.Spec.Template.Spec.Containers {
+					dep.Spec.Template.Spec.Containers[i].EnvFrom = dep.Spec.Template.Spec.Containers[i].EnvFrom[:1]
+				}
+				Expect(k8sClient.Update(ctx, dep)).To(Succeed())
+				Expect(containersMissingSecretRef(getDeployment())).NotTo(BeEmpty())
+
+				By("Waiting for the Deployment to be older than 5 seconds so reconcile updates it")
+				time.Sleep(6 * time.Second)
+
+				reconcileAdmission()
+
+				Expect(containersMissingSecretRef(getDeployment())).To(BeEmpty())
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: configMapName, Namespace: namespaceName}, cm)).To(Succeed())
+				Expect(cm.Data).NotTo(HaveKey(tokenKey))
+				secret, err = getSecret()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(secret.Data[tokenKey])).To(Equal(provisioningToken))
+			})
+
+			It("rolls the Deployment when only the token changes, and not otherwise", func() {
+				markPodReady()
+				reconcileAdmission()
+				reconcileAdmission()
+				before := getDeployment().Spec.Template.Annotations["falcon.config.version"]
+
+				By("Reconciling again without changes leaves the rollout version alone")
+				reconcileAdmission()
+				Expect(getDeployment().Spec.Template.Annotations["falcon.config.version"]).To(Equal(before))
+
+				By("Changing only the provisioning token")
+				cr := &falconv1alpha1.FalconAdmission{}
+				Expect(k8sClient.Get(ctx, admissionNamespacedName, cr)).To(Succeed())
+				cr.Spec.Falcon.PToken = "4567cdef"
+				Expect(k8sClient.Update(ctx, cr)).To(Succeed())
+				reconcileAdmission()
+
+				secret, err := getSecret()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(secret.Data[tokenKey])).To(Equal("4567cdef"))
+				Expect(getDeployment().Spec.Template.Annotations["falcon.config.version"]).NotTo(Equal(before))
+			})
 		})
 
 		It("should error if falcon secret is enabled and Falcon API credentials are missing", func() {

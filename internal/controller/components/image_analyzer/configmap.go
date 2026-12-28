@@ -45,7 +45,43 @@ func (ia *ImageAnalyzer) reconcileConfigMap(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
+// buildConfigMap builds the ConfigMap for the Image Analyzer. The sensitive keys are left out; see sensitiveData.
 func (ia *ImageAnalyzer) buildConfigMap() (*corev1.ConfigMap, error) {
+	data := ia.buildEnv()
+	pkgcommon.SplitSensitiveEnv(data)
+
+	cm := assets.SensorConfigMap(pkgcommon.FCGImageAnalyzerConfigMapName, ia.cfg.InstallNamespace, pkgcommon.FCGImageAnalyzerComponentName, data)
+	ia.withAppLabels(cm.Labels)
+	return cm, nil
+}
+
+// sensitiveData returns the sensitive keys of the Image Analyzer configuration, which are kept in a Secret.
+func (ia *ImageAnalyzer) sensitiveData() map[string][]byte {
+	return pkgcommon.SplitSensitiveEnv(ia.buildEnv())
+}
+
+// reconcileSensitiveSecret syncs the Secret holding the sensitive keys and reports whether an existing Secret changed,
+// so the caller can roll the pods. A Secret created here changes nothing for running pods: the Deployment that starts
+// loading it rolls through its own template update.
+func (ia *ImageAnalyzer) reconcileSensitiveSecret(ctx context.Context) (bool, error) {
+	existing := &corev1.Secret{}
+	err := pkgcommon.GetNamespacedObject(ctx, ia.r, ia.r.GetK8sReader(),
+		types.NamespacedName{Name: pkgcommon.SensitiveSecretName(pkgcommon.FCGImageAnalyzerConfigMapName), Namespace: ia.cfg.InstallNamespace}, existing)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return false, err
+	}
+	before := existing.ResourceVersion
+
+	after, err := k8sutils.SyncSensitiveSecret(ctx, ia.r, ia.r.GetK8sReader(), ia.r.GetScheme(), ia.cfg.Owner,
+		pkgcommon.FCGImageAnalyzerConfigMapName, ia.cfg.InstallNamespace, pkgcommon.FCGImageAnalyzerComponentName, ia.sensitiveData())
+	if err != nil {
+		return false, err
+	}
+	return before != "" && before != after, nil
+}
+
+// buildEnv returns the full Image Analyzer environment, including the sensitive keys.
+func (ia *ImageAnalyzer) buildEnv() map[string]string {
 	spec := ia.cfg.ImageAnalyzerSpec
 	data := map[string]string{}
 
@@ -101,7 +137,5 @@ func (ia *ImageAnalyzer) buildConfigMap() (*corev1.ConfigMap, error) {
 		data["AGENT_TEMP_MOUNT_SIZE"] = spec.VolumeSizeLimit
 	}
 
-	cm := assets.SensorConfigMap(pkgcommon.FCGImageAnalyzerConfigMapName, ia.cfg.InstallNamespace, pkgcommon.FCGImageAnalyzerComponentName, data)
-	ia.withAppLabels(cm.Labels)
-	return cm, nil
+	return data
 }

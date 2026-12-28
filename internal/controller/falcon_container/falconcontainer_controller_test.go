@@ -332,7 +332,15 @@ var _ = Describe("FalconContainer controller", func() {
 				Expect(containerDeployment).To(haveContainerNamed("falcon-sensor"))
 				Expect(containerDeployment).To(haveContainerWithConfigMapEnvFrom("falcon-sensor", injectorConfigMapName))
 				Expect(containerConfigMap.Data["FALCONCTL_OPT_CID"]).To(Equal(falconCID))
-				Expect(containerConfigMap.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]).To(Equal(provisioningToken))
+				Expect(containerConfigMap.Data).NotTo(HaveKey("FALCONCTL_OPT_PROVISIONING_TOKEN"))
+
+				containerSecret := &corev1.Secret{}
+				err = k8sClient.Get(ctx, types.NamespacedName{Name: injectorConfigMapName + "-secret", Namespace: containerNamespacedName.Namespace}, containerSecret)
+				if err != nil {
+					return fmt.Errorf("failed to get container sensitive secret: %w", err)
+				}
+				Expect(containerDeployment).To(haveContainerWithSecretEnvFrom("falcon-sensor", injectorConfigMapName+"-secret"))
+				Expect(string(containerSecret.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"])).To(Equal(provisioningToken))
 
 				return nil
 			}, 10*time.Second, time.Second).Should(Succeed())

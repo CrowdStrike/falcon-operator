@@ -80,9 +80,33 @@ func (r *FalconAdmissionReconciler) newCABundleConfigMap(ctx context.Context, na
 	return &corev1.ConfigMap{}, fmt.Errorf("unable to determine contents of Registry TLS CACertificate attribute")
 }
 
+// sensitiveData returns the sensitive keys of the sensor configuration, which are kept in a Secret rather than the ConfigMap.
+func (r *FalconAdmissionReconciler) sensitiveData(falconAdmission *falconv1alpha1.FalconAdmission) map[string][]byte {
+	return common.SplitSensitiveEnv(common.MakeSensorEnvMap(falconAdmission.Spec.Falcon))
+}
+
+// reconcileSensitiveSecret syncs the Secret holding the sensitive keys of the ConfigMap. It reports whether the data of
+// an existing Secret changed, so the pods can be restarted to load it.
+func (r *FalconAdmissionReconciler) reconcileSensitiveSecret(ctx context.Context, falconAdmission *falconv1alpha1.FalconAdmission) (bool, error) {
+	cmName := falconAdmission.Name + "-config"
+	data := r.sensitiveData(falconAdmission)
+
+	existing := &corev1.Secret{}
+	err := common.GetNamespacedObject(ctx, r.Client, r.Reader, types.NamespacedName{Name: common.SensitiveSecretName(cmName), Namespace: falconAdmission.Spec.InstallNamespace}, existing)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return false, err
+	}
+	// A new Secret is not a change to running pods; only an existing Secret whose data differs is.
+	changed := err == nil && !(len(existing.Data) == 0 && len(data) == 0) && !reflect.DeepEqual(existing.Data, data)
+
+	_, err = k8sutils.SyncSensitiveSecret(ctx, r.Client, r.Reader, r.Scheme, falconAdmission, cmName, falconAdmission.Spec.InstallNamespace, common.FalconAdmissionController, data)
+	return changed, err
+}
+
 func (r *FalconAdmissionReconciler) newConfigMap(ctx context.Context, name string, falconAdmission *falconv1alpha1.FalconAdmission) (*corev1.ConfigMap, error) {
 	var err error
 	data := common.MakeSensorEnvMap(falconAdmission.Spec.Falcon)
+	common.SplitSensitiveEnv(data)
 	admissionControlEnabled := falconAdmission.GetAdmissionControlEnabled()
 
 	data["__CS_SNAPSHOTS_ENABLED"] = strconv.FormatBool(falconAdmission.Spec.AdmissionConfig.GetSnapshotsEnabled())

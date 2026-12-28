@@ -40,6 +40,8 @@ func (n *NodeSensor) withAppLabels(l map[string]string, appName string) map[stri
 type NodeSensor struct {
 	r   k8sutils.Reconciler
 	cfg Config
+	// sensitiveVersion is the resourceVersion of the sensitive Secret, set by reconcileSensitiveSecret.
+	sensitiveVersion string
 }
 
 func New(r k8sutils.Reconciler, cfg Config) *NodeSensor {
@@ -56,6 +58,9 @@ func (n *NodeSensor) Reconcile(ctx context.Context) (ctrl.Result, error) {
 		return ctrl.Result{}, err
 	}
 	if err := n.reconcileConfigMap(ctx); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := n.reconcileSensitiveSecret(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := n.reconcileClusterRoleBinding(ctx); err != nil {

@@ -261,6 +261,12 @@ func (r *FalconAdmissionReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 	}
 
+	// The Secret must exist before the ConfigMap loses the sensitive keys and before the Deployment references it.
+	secretUpdated, err := r.reconcileSensitiveSecret(ctx, falconAdmission)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
 	configUpdated, err := r.reconcileConfigMap(ctx, req, log, falconAdmission)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -296,7 +302,7 @@ func (r *FalconAdmissionReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
-	if configUpdated || clusterNameConfigUpdated || serviceUpdated || webhookUpdated || serviceAccountUpdateRequiresRestart {
+	if configUpdated || secretUpdated || clusterNameConfigUpdated || serviceUpdated || webhookUpdated || serviceAccountUpdateRequiresRestart {
 		err = r.admissionDeploymentUpdate(ctx, req, log, falconAdmission)
 		if err != nil {
 			return ctrl.Result{}, err
@@ -687,6 +693,13 @@ func (r *FalconAdmissionReconciler) reconcileAdmissionDeployment(ctx context.Con
 						"old", existingContainer.StartupProbe.ProbeHandler.HTTPGet.Port,
 						"new", container.StartupProbe.ProbeHandler.HTTPGet.Port)
 					existingContainer.StartupProbe.ProbeHandler.HTTPGet.Port = container.StartupProbe.ProbeHandler.HTTPGet.Port
+					updated = true
+				}
+
+				// Adds the sensitive Secret to Deployments created by older operator versions
+				if !equality.Semantic.DeepEqual(container.EnvFrom, existingContainer.EnvFrom) {
+					log.V(1).Info("Updating FalconAdmission Deployment: Container envFrom changed", "container", container.Name)
+					existingContainer.EnvFrom = container.EnvFrom
 					updated = true
 				}
 

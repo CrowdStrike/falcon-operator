@@ -21,8 +21,23 @@ import (
 //
 // These are not managed by the operator; do not attempt to reconcile or delete them.
 
-// configMap builds the ConfigMap for the clusterguard controller.
+// configMap builds the ConfigMap for the clusterguard controller. The sensitive keys are left out; see sensitiveData.
 func (a *ClusterGuardController) configMap() *corev1.ConfigMap {
+	data := a.controllerEnv()
+	pkgcommon.SplitSensitiveEnv(data)
+
+	cm := assets.SensorConfigMap(pkgcommon.ClusterGuardControllerConfigMapName, a.cfg.InstallNamespace, pkgcommon.ClusterGuardControllerComponentName, data)
+	a.withAppLabels(cm.Labels)
+	return cm
+}
+
+// sensitiveData returns the sensitive keys of the controller configuration, which are kept in a Secret.
+func (a *ClusterGuardController) sensitiveData() map[string][]byte {
+	return pkgcommon.SplitSensitiveEnv(a.controllerEnv())
+}
+
+// controllerEnv returns the full controller environment, including the sensitive keys.
+func (a *ClusterGuardController) controllerEnv() map[string]string {
 	cfg := a.cfg.ClusterGuardControllerConfig
 
 	// Start with sensor environment variables from the Falcon sensor config
@@ -48,23 +63,21 @@ func (a *ClusterGuardController) configMap() *corev1.ConfigMap {
 		data["__CS_TLS_PROTOCOL_MIN"] = *cfg.TLSVersionMinimum
 	}
 	data["FALCONCTL_OPT_CID"] = a.cfg.Cid
-
-	cm := assets.SensorConfigMap(pkgcommon.ClusterGuardControllerConfigMapName, a.cfg.InstallNamespace, pkgcommon.ClusterGuardControllerComponentName, data)
-	a.withAppLabels(cm.Labels)
-	return cm
+	return data
 }
 
 // configChecksumAnnotation on the Deployment pod template records the operator-managed config the pods last rolled
 // out with.
 const configChecksumAnnotation = "checksum/config"
 
-// configChecksum hashes the desired data of both operator-managed ConfigMaps, so a cluster name change also rolls the
-// pods.
+// configChecksum hashes the desired data of both operator-managed ConfigMaps and the sensitive Secret's resourceVersion,
+// so a cluster name or credential change also rolls the pods. It never hashes the sensitive data itself.
 func (a *ClusterGuardController) configChecksum() string {
 	data := a.configMap().Data
 	if a.cfg.ClusterName != nil {
 		data[pkgcommon.FalconAdmissionClusterNameConfigMapName+"/ClusterName"] = *a.cfg.ClusterName
 	}
+	data[pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardControllerConfigMapName)+"/resourceVersion"] = a.sensitiveVersion
 	return pkgcommon.ConfigMapChecksum(&corev1.ConfigMap{Data: data})
 }
 
@@ -100,6 +113,18 @@ func (a *ClusterGuardController) syncConfigMap(ctx context.Context, cm *corev1.C
 func (a *ClusterGuardController) reconcileConfigMap(ctx context.Context) error {
 	cm := a.configMap()
 	return a.syncConfigMap(ctx, cm, "FalconClusterGuard")
+}
+
+// reconcileSensitiveSecret syncs the Secret holding the sensitive keys and records its resourceVersion, which the
+// Deployment's config checksum includes so a credential change rolls the pods.
+func (a *ClusterGuardController) reconcileSensitiveSecret(ctx context.Context) error {
+	version, err := k8sutils.SyncSensitiveSecret(ctx, a.r, a.r.GetK8sReader(), a.r.GetScheme(), a.cfg.Owner,
+		pkgcommon.ClusterGuardControllerConfigMapName, a.cfg.InstallNamespace, pkgcommon.ClusterGuardControllerComponentName, a.sensitiveData())
+	if err != nil {
+		return err
+	}
+	a.sensitiveVersion = version
+	return nil
 }
 
 // clusterNameConfigMap builds the cluster name ConfigMap.

@@ -27,6 +27,11 @@ const (
 	registryCABundleConfigMapName = "falcon-sidecar-registry-certs"
 )
 
+// sensitiveVersionAnnotation records the resourceVersion of the injector's sensitive Secret on the pod template, so a
+// credential change rolls the injector pods. Never the credentials themselves, which anyone who can read the Deployment
+// could see.
+const sensitiveVersionAnnotation = "falcon.sensitive.version"
+
 func (r *FalconContainerReconciler) reconcileInjectorTLSSecret(ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer) (*corev1.Secret, error) {
 	existingInjectorTLSSecret := &corev1.Secret{}
 
@@ -64,7 +69,9 @@ func (r *FalconContainerReconciler) reconcileInjectorTLSSecret(ctx context.Conte
 
 }
 
-func (r *FalconContainerReconciler) reconcileDeployment(ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer) (*appsv1.Deployment, error) {
+// reconcileDeployment creates or updates the injector Deployment. sensitiveVersion is the resourceVersion of the
+// sensitive Secret, recorded on the pod template so that a credential change rolls the pods.
+func (r *FalconContainerReconciler) reconcileDeployment(ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer, sensitiveVersion string) (*appsv1.Deployment, error) {
 	update := false
 
 	imageUri, err := r.imageUri(ctx, falconContainer)
@@ -73,6 +80,7 @@ func (r *FalconContainerReconciler) reconcileDeployment(ctx context.Context, log
 	}
 
 	deployment := assets.SideCarDeployment(injectorName, falconContainer.Spec.InstallNamespace, common.FalconSidecarSensor, imageUri, falconContainer)
+	deployment.Spec.Template.Annotations[sensitiveVersionAnnotation] = sensitiveVersion
 
 	if !r.OpenShift {
 		var runAsUser int64 = 1234
@@ -129,6 +137,20 @@ func (r *FalconContainerReconciler) reconcileDeployment(ctx context.Context, log
 
 	if !reflect.DeepEqual(deployment.Spec.Template.Spec.Containers[0].Image, existingDeployment.Spec.Template.Spec.Containers[0].Image) {
 		existingDeployment.Spec.Template.Spec.Containers[0].Image = deployment.Spec.Template.Spec.Containers[0].Image
+		update = true
+	}
+
+	// Deployments created before the sensitive keys moved to a Secret do not load it yet.
+	if !equality.Semantic.DeepEqual(deployment.Spec.Template.Spec.Containers[0].EnvFrom, existingDeployment.Spec.Template.Spec.Containers[0].EnvFrom) {
+		existingDeployment.Spec.Template.Spec.Containers[0].EnvFrom = deployment.Spec.Template.Spec.Containers[0].EnvFrom
+		update = true
+	}
+
+	if existingDeployment.Spec.Template.Annotations[sensitiveVersionAnnotation] != sensitiveVersion {
+		if existingDeployment.Spec.Template.Annotations == nil {
+			existingDeployment.Spec.Template.Annotations = map[string]string{}
+		}
+		existingDeployment.Spec.Template.Annotations[sensitiveVersionAnnotation] = sensitiveVersion
 		update = true
 	}
 

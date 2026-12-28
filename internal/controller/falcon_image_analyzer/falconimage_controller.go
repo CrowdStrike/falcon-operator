@@ -232,7 +232,12 @@ func (r *FalconImageAnalyzerReconciler) Reconcile(ctx context.Context, req ctrl.
 		}
 	}
 
-	configUpdated, err := r.reconcileConfigMap(ctx, req, log, falconImageAnalyzer)
+	configUpdated, sensitive, err := r.reconcileConfigMap(ctx, req, log, falconImageAnalyzer)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	sensitiveVersion, err := r.reconcileSensitiveSecret(ctx, falconImageAnalyzer, sensitive)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -246,7 +251,7 @@ func (r *FalconImageAnalyzerReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{}, err
 	}
 
-	err = r.reconcileImageAnalyzerDeployment(ctx, req, log, falconImageAnalyzer)
+	err = r.reconcileImageAnalyzerDeployment(ctx, req, log, falconImageAnalyzer, sensitiveVersion)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -273,7 +278,9 @@ func (r *FalconImageAnalyzerReconciler) Reconcile(ctx context.Context, req ctrl.
 	return ctrl.Result{}, nil
 }
 
-func (r *FalconImageAnalyzerReconciler) reconcileImageAnalyzerDeployment(ctx context.Context, req ctrl.Request, log logr.Logger, falconImageAnalyzer *falconv1alpha1.FalconImageAnalyzer) error {
+// reconcileImageAnalyzerDeployment creates or updates the Deployment. sensitiveVersion is the resourceVersion of the
+// sensitive Secret, recorded on the pod template so that a credential change rolls the pods.
+func (r *FalconImageAnalyzerReconciler) reconcileImageAnalyzerDeployment(ctx context.Context, req ctrl.Request, log logr.Logger, falconImageAnalyzer *falconv1alpha1.FalconImageAnalyzer, sensitiveVersion string) error {
 	imageUri, err := r.imageUri(ctx, falconImageAnalyzer)
 	if err != nil {
 		return fmt.Errorf("unable to determine falcon container image URI: %v", err)
@@ -281,6 +288,7 @@ func (r *FalconImageAnalyzerReconciler) reconcileImageAnalyzerDeployment(ctx con
 
 	existingDeployment := &appsv1.Deployment{}
 	dep := assets.ImageAnalyzerDeployment(falconImageAnalyzer.Name, falconImageAnalyzer.Spec.InstallNamespace, common.FalconImageAnalyzer, imageUri, falconImageAnalyzer)
+	dep.Spec.Template.Annotations[sensitiveVersionAnnotation] = sensitiveVersion
 	updated := false
 
 	if len(proxy.ReadProxyVarsFromEnv()) > 0 {
@@ -343,6 +351,24 @@ func (r *FalconImageAnalyzerReconciler) reconcileImageAnalyzerDeployment(ctx con
 			"old", existingDeployment.Spec.Template.Spec.ImagePullSecrets,
 			"new", dep.Spec.Template.Spec.ImagePullSecrets)
 		existingDeployment.Spec.Template.Spec.ImagePullSecrets = dep.Spec.Template.Spec.ImagePullSecrets
+		updated = true
+	}
+
+	// Deployments created before the sensitive keys moved to a Secret do not load it yet.
+	if !equality.Semantic.DeepEqual(dep.Spec.Template.Spec.Containers[0].EnvFrom, existingDeployment.Spec.Template.Spec.Containers[0].EnvFrom) {
+		log.V(1).Info("Updating FalconImageAnalyzer Deployment: Container EnvFrom changed",
+			"old", existingDeployment.Spec.Template.Spec.Containers[0].EnvFrom,
+			"new", dep.Spec.Template.Spec.Containers[0].EnvFrom)
+		existingDeployment.Spec.Template.Spec.Containers[0].EnvFrom = dep.Spec.Template.Spec.Containers[0].EnvFrom
+		updated = true
+	}
+
+	if existingDeployment.Spec.Template.Annotations[sensitiveVersionAnnotation] != sensitiveVersion {
+		log.V(1).Info("Updating FalconImageAnalyzer Deployment: sensitive Secret changed")
+		if existingDeployment.Spec.Template.Annotations == nil {
+			existingDeployment.Spec.Template.Annotations = map[string]string{}
+		}
+		existingDeployment.Spec.Template.Annotations[sensitiveVersionAnnotation] = sensitiveVersion
 		updated = true
 	}
 
