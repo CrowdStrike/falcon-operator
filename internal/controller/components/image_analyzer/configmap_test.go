@@ -73,11 +73,18 @@ func TestBuildConfigMap_FalconAPICredentials(t *testing.T) {
 	}
 	ia := newIAForConfigMap("", "ns", falconv1alpha1.FalconClusterGuardImageAnalyzerSpec{}, api)
 	cm, _ := ia.buildConfigMap()
-	if cm.Data["AGENT_CLIENT_ID"] != "client-id" {
-		t.Errorf("expected AGENT_CLIENT_ID=client-id, got %q", cm.Data["AGENT_CLIENT_ID"])
+	// The credentials are kept in the Secret, see sensitive_test.go.
+	for _, k := range []string{"AGENT_CLIENT_ID", "AGENT_CLIENT_SECRET"} {
+		if _, ok := cm.Data[k]; ok {
+			t.Errorf("expected %s to be absent from the ConfigMap", k)
+		}
 	}
-	if cm.Data["AGENT_CLIENT_SECRET"] != "client-secret" {
-		t.Errorf("expected AGENT_CLIENT_SECRET=client-secret, got %q", cm.Data["AGENT_CLIENT_SECRET"])
+	sensitive := ia.sensitiveData()
+	if string(sensitive["AGENT_CLIENT_ID"]) != "client-id" {
+		t.Errorf("expected AGENT_CLIENT_ID=client-id in the Secret data, got %q", sensitive["AGENT_CLIENT_ID"])
+	}
+	if string(sensitive["AGENT_CLIENT_SECRET"]) != "client-secret" {
+		t.Errorf("expected AGENT_CLIENT_SECRET=client-secret in the Secret data, got %q", sensitive["AGENT_CLIENT_SECRET"])
 	}
 	if cm.Data["AGENT_REGION"] == "" {
 		t.Error("expected AGENT_REGION to be set")

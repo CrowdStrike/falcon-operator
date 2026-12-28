@@ -327,7 +327,7 @@ var _ = Describe("FalconContainer AITap reconciliation", func() {
 				tracker: tracker,
 			}
 
-			configMap, err := falconContainerReconciler.newConfigMap(ctx, testLog, falconContainer)
+			configMap, _, err := falconContainerReconciler.newConfigMap(ctx, testLog, falconContainer)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Verify AITap environment variables are set even without token

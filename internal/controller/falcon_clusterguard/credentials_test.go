@@ -69,16 +69,25 @@ func TestReconcile_NodeSensorFalconOverridesTopLevel(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"FALCONCTL_OPT_CID":                firstCID,
-		"FALCONCTL_OPT_TRACE":              "debug",
-		"FALCONCTL_OPT_TAGS":               "top",
-		"FALCONCTL_OPT_BILLING":            "metered",
-		"FALCONCTL_OPT_PROVISIONING_TOKEN": "abcd1234",
+		"FALCONCTL_OPT_CID":     firstCID,
+		"FALCONCTL_OPT_TRACE":   "debug",
+		"FALCONCTL_OPT_TAGS":    "top",
+		"FALCONCTL_OPT_BILLING": "metered",
 	}
 	for k, v := range want {
 		if cm.Data[k] != v {
 			t.Errorf("%s = %q, want %q", k, cm.Data[k], v)
 		}
+	}
+	if v, ok := cm.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]; ok {
+		t.Errorf("ConfigMap FALCONCTL_OPT_PROVISIONING_TOKEN = %q, want it only in the Secret", v)
+	}
+	secret := &corev1.Secret{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: common.SensitiveSecretName(common.ClusterGuardNodeSensorConfigMapName), Namespace: cmNamespace}, secret); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(secret.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]); got != "abcd1234" {
+		t.Errorf("Secret FALCONCTL_OPT_PROVISIONING_TOKEN = %q, want %q", got, "abcd1234")
 	}
 }
 

@@ -45,3 +45,29 @@ func MakeSensorEnvMap(falconSensor falconv1alpha1.FalconSensor) map[string]strin
 
 	return sensorConfig
 }
+
+// sensitiveEnvKeys are the sensor environment variables that carry credentials. They are kept out of the sensor
+// ConfigMaps and written to a Secret that the workloads load alongside them.
+var sensitiveEnvKeys = []string{
+	"FALCONCTL_OPT_PROVISIONING_TOKEN",
+	"AGENT_CLIENT_ID",
+	"AGENT_CLIENT_SECRET",
+}
+
+// SplitSensitiveEnv removes the sensitive keys from data and returns them as Secret data. The returned map is never
+// nil, so a Secret built from it compares equal to an existing empty Secret.
+func SplitSensitiveEnv(data map[string]string) map[string][]byte {
+	sensitive := map[string][]byte{}
+	for _, k := range sensitiveEnvKeys {
+		if v, ok := data[k]; ok {
+			sensitive[k] = []byte(v)
+			delete(data, k)
+		}
+	}
+	return sensitive
+}
+
+// SensitiveSecretName returns the name of the Secret holding the sensitive keys split from the ConfigMap configMapName.
+func SensitiveSecretName(configMapName string) string {
+	return configMapName + "-secret"
+}

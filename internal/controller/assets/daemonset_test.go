@@ -380,6 +380,13 @@ func TestDaemonset(t *testing.T) {
 										},
 									},
 								},
+								{
+									SecretRef: &corev1.SecretEnvSource{
+										LocalObjectReference: corev1.LocalObjectReference{
+											Name: common.SensitiveSecretName(DaemonsetConfigMapName(&falconNode)),
+										},
+									},
+								},
 							},
 							VolumeMounts: []corev1.VolumeMount{
 								{

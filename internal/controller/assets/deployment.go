@@ -201,6 +201,12 @@ func SideCarDeployment(name string, namespace string, component string, imageUri
 										},
 									},
 								},
+								// The ConfigMap's sensitive keys. Not common.SensitiveEnvFrom, which imports this package.
+								{
+									SecretRef: &corev1.SecretEnvSource{
+										LocalObjectReference: corev1.LocalObjectReference{Name: common.SensitiveSecretName(injectorConfigMapName)},
+									},
+								},
 							},
 							Ports: []corev1.ContainerPort{
 								{
@@ -384,6 +390,12 @@ func ImageAnalyzerDeployment(name string, namespace string, component string, im
 										},
 									},
 								},
+								// The ConfigMap's sensitive keys. Not common.SensitiveEnvFrom, which imports this package.
+								{
+									SecretRef: &corev1.SecretEnvSource{
+										LocalObjectReference: corev1.LocalObjectReference{Name: common.SensitiveSecretName(name + "-config")},
+									},
+								},
 							},
 							VolumeMounts: volumeMounts,
 						},
@@ -548,16 +560,8 @@ func AdmissionDeployment(name string, namespace string, component string, imageU
 					},
 				},
 			},
-			Env: falconClientEnv,
-			EnvFrom: []corev1.EnvFromSource{
-				{
-					ConfigMapRef: &corev1.ConfigMapEnvSource{
-						LocalObjectReference: corev1.LocalObjectReference{
-							Name: name + "-config",
-						},
-					},
-				},
-			},
+			Env:     falconClientEnv,
+			EnvFrom: admissionEnvFrom(name + "-config"),
 			Ports: []corev1.ContainerPort{
 				{
 					ContainerPort: *falconAdmission.Spec.AdmissionConfig.ContainerPort,
@@ -611,16 +615,8 @@ func AdmissionDeployment(name string, namespace string, component string, imageU
 					},
 				},
 			},
-			Env: common.OperatorMetaEnvVars(),
-			EnvFrom: []corev1.EnvFromSource{
-				{
-					ConfigMapRef: &corev1.ConfigMapEnvSource{
-						LocalObjectReference: corev1.LocalObjectReference{
-							Name: name + "-config",
-						},
-					},
-				},
-			},
+			Env:          common.OperatorMetaEnvVars(),
+			EnvFrom:      admissionEnvFrom(name + "-config"),
 			VolumeMounts: admissionDepVolumeMounts(name, registryCAConfigMapName, FalconKac),
 			StartupProbe: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
@@ -673,16 +669,8 @@ func AdmissionDeployment(name string, namespace string, component string, imageU
 					},
 				},
 			},
-			Env: admissionDepWatcherEnvVars(),
-			EnvFrom: []corev1.EnvFromSource{
-				{
-					ConfigMapRef: &corev1.ConfigMapEnvSource{
-						LocalObjectReference: corev1.LocalObjectReference{
-							Name: name + "-config",
-						},
-					},
-				},
-			},
+			Env:     admissionDepWatcherEnvVars(),
+			EnvFrom: admissionEnvFrom(name + "-config"),
 			Ports: []corev1.ContainerPort{
 				{
 					ContainerPort: common.FalconAdmissionWatcherPort,
@@ -778,6 +766,23 @@ func AdmissionDeployment(name string, namespace string, component string, imageU
 					Volumes:            volumes,
 					Tolerations:        falconAdmission.Spec.AdmissionConfig.Tolerations,
 				},
+			},
+		},
+	}
+}
+
+// admissionEnvFrom loads the sensor ConfigMap and the Secret holding the sensitive keys split from it. The Secret is
+// built inline since common.SensitiveEnvFrom imports this package.
+func admissionEnvFrom(configMapName string) []corev1.EnvFromSource {
+	return []corev1.EnvFromSource{
+		{
+			ConfigMapRef: &corev1.ConfigMapEnvSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: configMapName},
+			},
+		},
+		{
+			SecretRef: &corev1.SecretEnvSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: common.SensitiveSecretName(configMapName)},
 			},
 		},
 	}
@@ -984,6 +989,12 @@ func ImageAnalyzerDeploymentFromConfig(
 										LocalObjectReference: corev1.LocalObjectReference{
 											Name: configMapName,
 										},
+									},
+								},
+								// The ConfigMap's sensitive keys. Not common.SensitiveEnvFrom, which imports this package.
+								{
+									SecretRef: &corev1.SecretEnvSource{
+										LocalObjectReference: corev1.LocalObjectReference{Name: common.SensitiveSecretName(configMapName)},
 									},
 								},
 							},

@@ -85,6 +85,13 @@ func (ia *ImageAnalyzer) reconcileDeployment(ctx context.Context) error {
 			updated = true
 		}
 
+		if !equality.Semantic.DeepEqual(container.EnvFrom, existingContainer.EnvFrom) {
+			log.V(1).Info("Updating FCG Image Analyzer Deployment: container envFrom changed",
+				"old", existingContainer.EnvFrom, "new", container.EnvFrom)
+			existingContainer.EnvFrom = container.EnvFrom
+			updated = true
+		}
+
 		if !reflect.DeepEqual(container.Ports, existingContainer.Ports) {
 			log.V(1).Info("Updating FCG Image Analyzer Deployment: container ports changed",
 				"old", existingContainer.Ports, "new", container.Ports)

@@ -300,3 +300,15 @@ func haveContainerWithConfigMapEnvFrom(containerName, configMapName string) type
 		return false
 	}, BeTrue())
 }
+
+// Custom matcher for container with Secret envFrom
+func haveContainerWithSecretEnvFrom(containerName, secretName string) types.GomegaMatcher {
+	return WithTransform(func(d *appsv1.Deployment) bool {
+		for _, container := range d.Spec.Template.Spec.Containers {
+			if container.Name == containerName {
+				return loadsSecret(container.EnvFrom, secretName)
+			}
+		}
+		return false
+	}, BeTrue())
+}

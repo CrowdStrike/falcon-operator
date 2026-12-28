@@ -545,6 +545,13 @@ func testSideCarDeployment(name string, namespace string, component string, imag
 										},
 									},
 								},
+								{
+									SecretRef: &corev1.SecretEnvSource{
+										LocalObjectReference: corev1.LocalObjectReference{
+											Name: injectorConfigMapName + "-secret",
+										},
+									},
+								},
 							},
 							Ports: []corev1.ContainerPort{
 								{
@@ -677,6 +684,13 @@ func testAdmissionDeployment(name string, namespace string, component string, im
 						},
 					},
 				},
+				{
+					SecretRef: &corev1.SecretEnvSource{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: name + "-config-secret",
+						},
+					},
+				},
 			},
 			Ports: []corev1.ContainerPort{
 				{
@@ -751,6 +765,13 @@ func testAdmissionDeployment(name string, namespace string, component string, im
 					ConfigMapRef: &corev1.ConfigMapEnvSource{
 						LocalObjectReference: corev1.LocalObjectReference{
 							Name: name + "-config",
+						},
+					},
+				},
+				{
+					SecretRef: &corev1.SecretEnvSource{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: name + "-config-secret",
 						},
 					},
 				},
@@ -854,6 +875,13 @@ func testAdmissionDeployment(name string, namespace string, component string, im
 					ConfigMapRef: &corev1.ConfigMapEnvSource{
 						LocalObjectReference: corev1.LocalObjectReference{
 							Name: name + "-config",
+						},
+					},
+				},
+				{
+					SecretRef: &corev1.SecretEnvSource{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: name + "-config-secret",
 						},
 					},
 				},

@@ -1,0 +1,61 @@
+package common
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+
+	"github.com/crowdstrike/falcon-operator/internal/controller/assets"
+	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// SyncSensitiveSecret creates or updates the Secret holding the sensitive keys split from the ConfigMap configMapName,
+// and returns its resourceVersion. The Secret is created even without data, since the workloads always load it.
+//
+// Callers record the returned version on the pod template to roll the pods when the Secret changes. The version is used
+// rather than a hash of the data, which would let anyone who can read the workload brute-force a short token.
+func SyncSensitiveSecret(ctx context.Context, c client.Client, reader client.Reader, scheme *runtime.Scheme, owner client.Object,
+	configMapName, namespace, component string, data map[string][]byte) (string, error) {
+	desired := assets.Secret(pkgcommon.SensitiveSecretName(configMapName), namespace, component, data, corev1.SecretTypeOpaque)
+
+	existing := &corev1.Secret{}
+	err := pkgcommon.GetNamespacedObject(ctx, c, reader, types.NamespacedName{Name: desired.Name, Namespace: namespace}, existing)
+	if apierrors.IsNotFound(err) {
+		if err := ctrl.SetControllerReference(owner, desired, scheme); err != nil {
+			return "", fmt.Errorf("unable to set controller reference on Secret %s: %w", desired.Name, err)
+		}
+		if err := c.Create(ctx, desired); err != nil {
+			return "", fmt.Errorf("unable to create Secret %s: %w", desired.Name, err)
+		}
+		return desired.ResourceVersion, nil
+	} else if err != nil {
+		return "", fmt.Errorf("unable to get Secret %s: %w", desired.Name, err)
+	}
+
+	// An empty Data and a nil Data are the same Secret.
+	if len(existing.Data) == 0 && len(data) == 0 || reflect.DeepEqual(existing.Data, data) {
+		return existing.ResourceVersion, nil
+	}
+	existing.Data = data
+	if err := c.Update(ctx, existing); err != nil {
+		return "", fmt.Errorf("unable to update Secret %s: %w", existing.Name, err)
+	}
+	return existing.ResourceVersion, nil
+}
+
+// SensitiveEnvFrom returns the envFrom source that loads the sensitive keys split from the ConfigMap configMapName. It
+// is required, like the ConfigMap source, so a missing Secret blocks the pod rather than starting the sensor without
+// its credentials.
+func SensitiveEnvFrom(configMapName string) corev1.EnvFromSource {
+	return corev1.EnvFromSource{
+		SecretRef: &corev1.SecretEnvSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: pkgcommon.SensitiveSecretName(configMapName)},
+		},
+	}
+}

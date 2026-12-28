@@ -1,0 +1,237 @@
+package image_analyzer
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
+	"github.com/crowdstrike/falcon-operator/internal/controller/components"
+	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+)
+
+const (
+	testClientID     = "0123456789abcdef0123456789abcdef"
+	testClientSecret = "s3cr3t-client-secret-value"
+	configVersionKey = "falcon.config.version"
+)
+
+var sensitiveSecretKey = types.NamespacedName{
+	Name:      pkgcommon.SensitiveSecretName(pkgcommon.FCGImageAnalyzerConfigMapName),
+	Namespace: testNamespace,
+}
+
+func newReconcilingIA(t *testing.T) (*fakeReconciler, *falconv1alpha1.FalconClusterGuard, *ImageAnalyzer) {
+	t.Helper()
+	owner := ownerCR()
+	owner.UID = "uid-test-fcg"
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = falconv1alpha1.AddToScheme(scheme)
+	r := &fakeReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(owner).WithStatusSubresource(owner).Build()}
+	ia := New(r, Config{
+		BaseConfig: components.BaseConfig{
+			InstallNamespace: testNamespace,
+			Image:            "quay.io/crowdstrike/falcon-clusterguard:latest",
+			Cid:              "abc123-xx",
+			Owner:            owner,
+			Status:           &owner.Status,
+			Request:          ctrl.Request{NamespacedName: types.NamespacedName{Name: owner.Name}},
+		},
+		FalconAPI: &falconv1alpha1.FalconAPI{ClientId: testClientID, ClientSecret: testClientSecret, CloudRegion: "us-1"},
+	})
+	return r, owner, ia
+}
+
+func loadsSecret(envFrom []corev1.EnvFromSource, name string) bool {
+	for _, e := range envFrom {
+		if e.SecretRef != nil && e.SecretRef.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func TestBuildConfigMap_OmitsClientCredentials(t *testing.T) {
+	_, _, ia := newReconcilingIA(t)
+
+	cm, err := ia.buildConfigMap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"AGENT_CLIENT_ID", "AGENT_CLIENT_SECRET"} {
+		if v, ok := cm.Data[k]; ok {
+			t.Errorf("ConfigMap contains %s=%q, want it only in the Secret", k, v)
+		}
+	}
+	if cm.Data["AGENT_REGION"] == "" {
+		t.Error("AGENT_REGION missing from the ConfigMap, only the credentials should move")
+	}
+}
+
+func TestSensitiveData_ReturnsClientCredentials(t *testing.T) {
+	_, _, ia := newReconcilingIA(t)
+
+	got := ia.sensitiveData()
+	if string(got["AGENT_CLIENT_ID"]) != testClientID || string(got["AGENT_CLIENT_SECRET"]) != testClientSecret {
+		t.Errorf("sensitiveData() = %v, want AGENT_CLIENT_ID and AGENT_CLIENT_SECRET", got)
+	}
+	if len(got) != 2 {
+		t.Errorf("sensitiveData() has %d keys, want 2: %v", len(got), got)
+	}
+}
+
+func TestReconcile_ClientSecretInSecretNotConfigMap(t *testing.T) {
+	ctx := context.Background()
+	r, _, ia := newReconcilingIA(t)
+
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+
+	cm := &corev1.ConfigMap{}
+	if err := r.Get(ctx, types.NamespacedName{Name: pkgcommon.FCGImageAnalyzerConfigMapName, Namespace: testNamespace}, cm); err != nil {
+		t.Fatalf("Get ConfigMap: %v", err)
+	}
+	for k, v := range cm.Data {
+		if strings.Contains(v, testClientSecret) || strings.Contains(v, testClientID) {
+			t.Errorf("ConfigMap key %s holds a credential", k)
+		}
+	}
+
+	secret := &corev1.Secret{}
+	if err := r.Get(ctx, sensitiveSecretKey, secret); err != nil {
+		t.Fatalf("Get Secret %s: %v", sensitiveSecretKey.Name, err)
+	}
+	if got := string(secret.Data["AGENT_CLIENT_SECRET"]); got != testClientSecret {
+		t.Errorf("Secret AGENT_CLIENT_SECRET = %q, want %q", got, testClientSecret)
+	}
+	if got := string(secret.Data["AGENT_CLIENT_ID"]); got != testClientID {
+		t.Errorf("Secret AGENT_CLIENT_ID = %q, want %q", got, testClientID)
+	}
+}
+
+func TestReconcile_CreatesSecretWithoutCredentials(t *testing.T) {
+	ctx := context.Background()
+	r, _, ia := newReconcilingIA(t)
+	ia.cfg.FalconAPI = nil
+
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+	// The Deployment always loads the Secret, so it must exist even without credentials.
+	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); err != nil {
+		t.Errorf("expected Secret %s to exist: %v", sensitiveSecretKey.Name, err)
+	}
+}
+
+func TestReconcile_ContainerLoadsSecretAndNoAnnotationLeaks(t *testing.T) {
+	ctx := context.Background()
+	r, _, ia := newReconcilingIA(t)
+
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+
+	dep := getDeployment(t, r)
+	envFrom := dep.Spec.Template.Spec.Containers[0].EnvFrom
+	if !loadsSecret(envFrom, sensitiveSecretKey.Name) {
+		t.Errorf("container envFrom = %+v, want a secretRef to %s", envFrom, sensitiveSecretKey.Name)
+	}
+	for k, v := range dep.Spec.Template.Annotations {
+		if strings.Contains(v, testClientSecret) || strings.Contains(v, testClientID) {
+			t.Errorf("pod template annotation %s contains a credential", k)
+		}
+	}
+}
+
+// TestReconcile_SecretChangeRollsPods checks that a client secret change, which leaves the ConfigMap unchanged, still
+// rolls the Deployment so the pods pick up the new value.
+func TestReconcile_SecretChangeRollsPods(t *testing.T) {
+	ctx := context.Background()
+	r, _, ia := newReconcilingIA(t)
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+	if got := getDeployment(t, r).Spec.Template.Annotations[configVersionKey]; got != "" {
+		t.Fatalf("%s = %q after the first reconcile, want unset", configVersionKey, got)
+	}
+
+	ia.cfg.FalconAPI.ClientSecret = "rotated-client-secret"
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+	dep := getDeployment(t, r)
+	if got := dep.Spec.Template.Annotations[configVersionKey]; got != "1" {
+		t.Errorf("%s = %q after the client secret changed, want 1", configVersionKey, got)
+	}
+	for k, v := range dep.Spec.Template.Annotations {
+		if strings.Contains(v, "rotated-client-secret") {
+			t.Errorf("pod template annotation %s contains the client secret", k)
+		}
+	}
+}
+
+func TestReconcile_UnchangedSecretDoesNotRollPods(t *testing.T) {
+	ctx := context.Background()
+	r, _, ia := newReconcilingIA(t)
+	for range 3 {
+		if _, err := ia.Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile() error: %v", err)
+		}
+	}
+	if got := getDeployment(t, r).Spec.Template.Annotations[configVersionKey]; got != "" {
+		t.Errorf("%s = %q with unchanged config, want unset", configVersionKey, got)
+	}
+}
+
+// TestReconcile_AddsSecretRefToExistingDeployment covers a Deployment created before the Secret existed: its container
+// has no secretRef, so only the envFrom drift check can add it.
+func TestReconcile_AddsSecretRefToExistingDeployment(t *testing.T) {
+	ctx := context.Background()
+	r, _, ia := newReconcilingIA(t)
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+
+	dep := getDeployment(t, r)
+	dep.Spec.Template.Spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{
+		LocalObjectReference: corev1.LocalObjectReference{Name: pkgcommon.FCGImageAnalyzerConfigMapName}}}}
+	if err := r.Update(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+	envFrom := getDeployment(t, r).Spec.Template.Spec.Containers[0].EnvFrom
+	if !loadsSecret(envFrom, sensitiveSecretKey.Name) {
+		t.Errorf("container envFrom = %+v, want a secretRef to %s", envFrom, sensitiveSecretKey.Name)
+	}
+}
+
+func TestCleanup_DeletesSensitiveSecret(t *testing.T) {
+	ctx := context.Background()
+	r, _, ia := newReconcilingIA(t)
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); err != nil {
+		t.Fatalf("expected Secret %s after Reconcile: %v", sensitiveSecretKey.Name, err)
+	}
+
+	if err := ia.Cleanup(ctx); err != nil {
+		t.Fatalf("Cleanup() error: %v", err)
+	}
+	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); !apierrors.IsNotFound(err) {
+		t.Errorf("expected Secret %s to be deleted, got %v", sensitiveSecretKey.Name, err)
+	}
+}

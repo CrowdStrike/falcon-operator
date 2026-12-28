@@ -107,3 +107,27 @@ func TestNewConfigMapVisibilityVars(t *testing.T) {
 		})
 	}
 }
+
+func TestNewConfigMapOmitsSensitiveKeys(t *testing.T) {
+	cid := "test-cid"
+	falconAdmission := &falconv1alpha1.FalconAdmission{}
+	falconAdmission.Spec.Falcon.CID = &cid
+	falconAdmission.Spec.Falcon.PToken = "0123abcd"
+
+	r := &FalconAdmissionReconciler{}
+	cm, err := r.newConfigMap(context.Background(), "test-config", falconAdmission)
+	if err != nil {
+		t.Fatalf("newConfigMap() returned unexpected error: %v", err)
+	}
+	if v, ok := cm.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]; ok {
+		t.Errorf("ConfigMap contains FALCONCTL_OPT_PROVISIONING_TOKEN=%q, want it only in the Secret", v)
+	}
+	if cm.Data["FALCONCTL_OPT_CID"] != cid {
+		t.Errorf("FALCONCTL_OPT_CID = %q, want %q", cm.Data["FALCONCTL_OPT_CID"], cid)
+	}
+
+	got := r.sensitiveData(falconAdmission)
+	if string(got["FALCONCTL_OPT_PROVISIONING_TOKEN"]) != "0123abcd" {
+		t.Errorf("sensitiveData() = %v, want the provisioning token", got)
+	}
+}

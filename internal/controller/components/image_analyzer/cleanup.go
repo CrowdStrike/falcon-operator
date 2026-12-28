@@ -30,6 +30,7 @@ func (ia *ImageAnalyzer) Cleanup(ctx context.Context) error {
 	}
 	if err := components.DeleteOwned(ctx, ia.r, ia.cfg.Owner,
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.FCGImageAnalyzerConfigMapName, Namespace: ns}},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.SensitiveSecretName(pkgcommon.FCGImageAnalyzerConfigMapName), Namespace: ns}},
 		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.FCGImageAnalyzerCRBName}},
 		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.FCGImageAnalyzerServiceAccountName, Namespace: ns}},
 	); err != nil {
