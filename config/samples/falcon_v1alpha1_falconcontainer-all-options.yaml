@@ -33,10 +33,6 @@ spec:
       - tags2
     billing: metered
     trace: none
-    tags:
-      - sidecar
-      - tags1
-      - tags2
   injector:
     serviceAccount:
       annotations:
