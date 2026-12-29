@@ -2,6 +2,7 @@ package falcon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -660,6 +661,70 @@ var _ = Describe("FalconNodeSensor controller", func() {
 				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: NodeSensorName + "-config-secret", Namespace: sensorNamespacedName.Namespace}, sensitive)).To(Succeed())
 				Expect(string(sensitive.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"])).To(Equal(provisioningToken))
 				Expect(recorder.Events).To(BeEmpty())
+			})
+
+			It("never writes the falconSecret values to the FalconNodeSensor", func() {
+				const secretName = "falcon-credentials"
+				Expect(k8sClient.Create(ctx, &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: sensorNamespacedName.Namespace},
+					Type:       corev1.SecretTypeOpaque,
+					StringData: map[string]string{
+						"falcon-client-id":          "secret-client-id",
+						"falcon-client-secret":      clientSecret,
+						"falcon-cid":                falconCID,
+						"falcon-provisioning-token": provisioningToken,
+					},
+				})).To(Succeed())
+
+				falconNode := newSensor()
+				falconNode.Spec.FalconSecret = falconv1alpha1.FalconSecret{
+					Enabled:    true,
+					Namespace:  sensorNamespacedName.Namespace,
+					SecretName: secretName,
+				}
+				Expect(k8sClient.Create(ctx, falconNode)).To(Succeed())
+
+				// Adds the finalizer and creates the DaemonSet.
+				reconcileSensor(5)
+
+				By("Adding a toleration to the DaemonSet, which the controller merges back into the FalconNodeSensor")
+				ds := &appsv1.DaemonSet{}
+				Expect(k8sReader.Get(ctx, types.NamespacedName{Name: NodeSensorName, Namespace: sensorNamespacedName.Namespace}, ds)).To(Succeed())
+				ds.Spec.Template.Spec.Tolerations = append(ds.Spec.Template.Spec.Tolerations,
+					corev1.Toleration{Key: "added-on-daemonset", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule})
+				Expect(k8sClient.Update(ctx, ds)).To(Succeed())
+				reconcileSensor(1)
+
+				stored := &falconv1alpha1.FalconNodeSensor{}
+				Expect(k8sReader.Get(ctx, sensorNamespacedName, stored)).To(Succeed())
+				Expect(stored.Finalizers).To(ContainElement(common.FalconFinalizer), "the finalizer write path must have run")
+				Expect(*stored.Spec.Node.Tolerations).To(ContainElement(HaveField("Key", "added-on-daemonset")), "the toleration write path must have run")
+				raw, err := json.Marshal(stored)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(raw)).NotTo(ContainSubstring(clientSecret))
+				Expect(string(raw)).NotTo(ContainSubstring(provisioningToken))
+				Expect(string(raw)).NotTo(ContainSubstring("secret-client-id"))
+			})
+
+			It("removes its finalizer so the FalconNodeSensor can be deleted", func() {
+				falconNode := newSensor()
+				disabled := true
+				falconNode.Spec.Node.NodeCleanup = &disabled
+				Expect(k8sClient.Create(ctx, falconNode)).To(Succeed())
+				reconcileSensor(5)
+
+				stored := &falconv1alpha1.FalconNodeSensor{}
+				Expect(k8sReader.Get(ctx, sensorNamespacedName, stored)).To(Succeed())
+				Expect(stored.Finalizers).To(ContainElement(common.FalconFinalizer))
+
+				Expect(k8sClient.Delete(ctx, stored)).To(Succeed())
+				reconcileSensor(1)
+
+				err := k8sReader.Get(ctx, sensorNamespacedName, &falconv1alpha1.FalconNodeSensor{})
+				Expect(errors.IsNotFound(err)).To(BeTrue(), "FalconNodeSensor still exists after reconciling its deletion: %v", err)
+
+				// The shared AfterEach deletes the FalconNodeSensor, so leave one for it like the other specs do.
+				Expect(k8sClient.Create(ctx, newSensor())).To(Succeed())
 			})
 
 			It("does not warn when the FalconNodeSensor is owned by a FalconDeployment", func() {
