@@ -350,6 +350,16 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 		}
 		private := map[string]interface{}{"type": "private"}
 
+		It("should default internal and certManager when they are left out of the manifest", func() {
+			resource := newClusterGuard("defaults-internal-certmanager", map[string]interface{}{"falconSecret": falconSecret(true)})
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			defer func() { Expect(k8sClient.Delete(ctx, resource)).To(Succeed()) }()
+
+			spec := resource.Object["spec"].(map[string]interface{})
+			Expect(spec).To(HaveKeyWithValue("internal", HaveKeyWithValue("buildStage", "release")))
+			Expect(spec).To(HaveKeyWithValue("certManager", HaveKeyWithValue("enabled", false)))
+		})
+
 		DescribeTable("should reject a missing falconSecret when the Falcon API is needed",
 			func(name string, spec map[string]interface{}) {
 				err := k8sClient.Create(ctx, newClusterGuard(name, spec))

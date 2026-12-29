@@ -576,11 +576,13 @@ type FalconClusterGuardSpec struct {
 	ImageAnalyzer FalconClusterGuardImageAnalyzerSpec `json:"imageAnalyzer,omitempty"`
 
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Configurations used for internal testing",order=11
+	// +kubebuilder:default={}
 	// +optional
 	Internal FalconClusterGuardInternal `json:"internal,omitempty"`
 
 	// CertManager has cert-manager issue the FalconClusterGuard certificates instead of the operator.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="cert-manager Configuration",order=12
+	// +kubebuilder:default={}
 	// +optional
 	CertManager FalconClusterGuardCertManager `json:"certManager,omitempty"`
 }
