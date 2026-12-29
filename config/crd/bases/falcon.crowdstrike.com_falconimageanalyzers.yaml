@@ -63,10 +63,14 @@ spec:
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                     type: string
                   client_id:
-                    description: Falcon OAuth2 API Client ID
+                    description: |-
+                      Falcon OAuth2 API Client ID
+                      Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-id) instead.
                     type: string
                   client_secret:
-                    description: Falcon OAuth2 API Client Secret
+                    description: |-
+                      Falcon OAuth2 API Client Secret
+                      Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-secret) instead.
                     type: string
                   cloud_region:
                     default: autodiscover
