@@ -122,7 +122,6 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, err
 	}
 
-	// Must run before injectFalconSecretData, which overwrites these fields with the falconSecret values.
 	r.deprecations.Warn(r.Recorder, nodesensor, k8sutils.InlineSecretFields(nodesensor.Spec.FalconAPI, &nodesensor.Spec.Falcon.FalconSensor))
 
 	if nodesensor.Spec.Node.Backend != "" {
@@ -219,14 +218,17 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		r.tracker.StopTracking(req.NamespacedName)
 	}
 
-	// Inject Falcon secrets before handling config map updates
+	// The falconSecret values are injected into a copy that only builds the sensor configuration, so they never reach
+	// the FalconNodeSensor this reconciler writes back to the cluster.
+	withSecretData := nodesensor
 	if nodesensor.Spec.FalconSecret.Enabled {
-		if err = r.injectFalconSecretData(ctx, nodesensor, logger); err != nil {
+		withSecretData = nodesensor.DeepCopy()
+		if err = r.injectFalconSecretData(ctx, withSecretData, logger); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 
-	config, err := node.NewConfigCache(ctx, nodesensor)
+	config, err := node.NewConfigCache(ctx, withSecretData)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -441,9 +443,7 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 			// Remove common.FalconFinalizer. Once all finalizers have been
 			// removed, the object will be deleted.
 			controllerutil.RemoveFinalizer(nodesensor, common.FalconFinalizer)
-			err := r.patchNodeSensor(ctx, nodesensor, func(latest *falconv1alpha1.FalconNodeSensor) {
-				controllerutil.RemoveFinalizer(latest, common.FalconFinalizer)
-			})
+			err := r.Update(ctx, nodesensor)
 			if err != nil {
 				return ctrl.Result{}, err
 			}
@@ -456,9 +456,7 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	// Add finalizer for this CR
 	if !controllerutil.ContainsFinalizer(nodesensor, common.FalconFinalizer) {
 		controllerutil.AddFinalizer(nodesensor, common.FalconFinalizer)
-		err = r.patchNodeSensor(ctx, nodesensor, func(latest *falconv1alpha1.FalconNodeSensor) {
-			controllerutil.AddFinalizer(latest, common.FalconFinalizer)
-		})
+		err = r.Update(ctx, nodesensor)
 		if err != nil {
 			logger.Error(err, "Unable to update finalizer")
 			return ctrl.Result{}, err
@@ -703,28 +701,12 @@ func (r *FalconNodeSensorReconciler) updateDaemonSetTolerations(ctx context.Cont
 		*tolerations = mergedTolerations
 		nodesensor.Spec.Node.Tolerations = &mergedTolerations
 
-		if err := r.patchNodeSensor(ctx, nodesensor, func(latest *falconv1alpha1.FalconNodeSensor) {
-			latest.Spec.Node.Tolerations = &mergedTolerations
-		}); err != nil {
+		if err := r.Update(ctx, nodesensor); err != nil {
 			logger.Error(err, "Failed to update FalconNodeSensor Tolerations")
 			return false, err
 		}
 	}
 	return tolerationsUpdate, nil
-}
-
-// patchNodeSensor applies mutate to a fresh copy of the FalconNodeSensor and patches only that change. The in-memory
-// nodesensor is never sent, since it can hold values injected from the falconSecret that must not be stored.
-func (r *FalconNodeSensorReconciler) patchNodeSensor(ctx context.Context, nodesensor *falconv1alpha1.FalconNodeSensor, mutate func(*falconv1alpha1.FalconNodeSensor)) error {
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		latest := &falconv1alpha1.FalconNodeSensor{}
-		if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(nodesensor), latest); err != nil {
-			return err
-		}
-		base := latest.DeepCopy()
-		mutate(latest)
-		return r.Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
-	})
 }
 
 // If an update is needed, this will update the affinity from the given DaemonSet
