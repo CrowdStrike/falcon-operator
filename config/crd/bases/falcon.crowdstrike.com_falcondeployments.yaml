@@ -6830,11 +6830,17 @@ spec:
                 ((has(self.deployNodeSensor) && !self.deployNodeSensor) && (has(self.deployAdmissionController)
                 && !self.deployAdmissionController) && (has(self.deployImageAnalyzer)
                 && !self.deployImageAnalyzer))'
-            - message: 'deployClusterGuard requires falconSecret.enabled to be true:
-                FalconClusterGuard only reads the Falcon API credentials from falconSecret,
-                not from falcon_api'
+            - message: 'deployClusterGuard requires falconSecret.enabled (or falconClusterGuard.falconSecret.enabled)
+                to be true unless falconClusterGuard.registry.type is private and
+                the image analyzer is disabled: FalconClusterGuard only reads the
+                Falcon API credentials from falconSecret, not from falcon_api'
               rule: '!(has(self.deployClusterGuard) && self.deployClusterGuard) ||
-                (has(self.falconSecret) && self.falconSecret.enabled)'
+                (has(self.falconSecret) && self.falconSecret.enabled) || (has(self.falconClusterGuard)
+                && has(self.falconClusterGuard.falconSecret) && self.falconClusterGuard.falconSecret.enabled)
+                || (has(self.falconClusterGuard) && has(self.falconClusterGuard.registry)
+                && has(self.falconClusterGuard.registry.type) && self.falconClusterGuard.registry.type
+                == ''private'' && !(has(self.falconClusterGuard.imageAnalyzer) &&
+                has(self.falconClusterGuard.imageAnalyzer.enabled) && self.falconClusterGuard.imageAnalyzer.enabled))'
           status:
             description: FalconDeploymentStatus defines the observed state of FalconDeployment
             properties:

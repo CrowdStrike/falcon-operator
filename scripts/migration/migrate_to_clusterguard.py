@@ -478,6 +478,18 @@ def _drop_empty(parent: CommentedMap, key: str) -> None:
         del parent[key]
 
 
+def _needs_falcon_api(fcg: CommentedMap) -> bool:
+    """Whether the FalconClusterGuard needs the Falcon API credentials, mirroring the CRD validation rule.
+
+    It does unless it pulls from a private registry and the image analyzer is disabled, which defaults to disabled.
+    """
+    registry = fcg.get("registry")
+    private = isinstance(registry, dict) and registry.get("type") == "private"
+    image_analyzer = fcg.get("imageAnalyzer")
+    iar_enabled = isinstance(image_analyzer, dict) and image_analyzer.get("enabled") is True
+    return not private or iar_enabled
+
+
 def _move_credentials_to_secret(spec: CommentedMap, fcg: CommentedMap, deployed: dict[str, bool], warnings: list,
                                 secrets: list, secret_name: str, secret_namespace: str) -> None:
     """Move the credentials out of the manifest into a generated Secret and point falconSecret at it.
@@ -520,11 +532,13 @@ def _move_credentials_to_secret(spec: CommentedMap, fcg: CommentedMap, deployed:
         return
 
     if not data:
-        warnings.append(
-            "spec.falconSecret is not enabled and there were no credentials to move: FalconClusterGuard reads the "
-            "Falcon API credentials only from falconSecret, and deployClusterGuard requires falconSecret.enabled; "
-            "create a Secret with falcon-client-id and falcon-client-secret and set spec.falconSecret to it"
-        )
+        if _needs_falcon_api(fcg):
+            warnings.append(
+                "spec.falconSecret is not enabled and there were no credentials to move: FalconClusterGuard reads the "
+                "Falcon API credentials only from falconSecret, and deployClusterGuard requires falconSecret.enabled "
+                "unless the images come from a private mirror and the image analyzer is disabled; create a Secret "
+                "with falcon-client-id and falcon-client-secret and set spec.falconSecret to it"
+            )
         return
 
     secret = CommentedMap()
