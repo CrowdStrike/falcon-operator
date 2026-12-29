@@ -290,7 +290,7 @@ func (r *FalconImageAnalyzerReconciler) reconcileImageAnalyzerDeployment(ctx con
 
 	existingDeployment := &appsv1.Deployment{}
 	dep := assets.ImageAnalyzerDeployment(falconImageAnalyzer.Name, falconImageAnalyzer.Spec.InstallNamespace, common.FalconImageAnalyzer, imageUri, falconImageAnalyzer)
-	dep.Spec.Template.Annotations[sensitiveVersionAnnotation] = sensitiveVersion
+	k8sutils.SetSensitiveVersion(&dep.Spec.Template, sensitiveVersion)
 	updated := false
 
 	if len(proxy.ReadProxyVarsFromEnv()) > 0 {
@@ -365,12 +365,8 @@ func (r *FalconImageAnalyzerReconciler) reconcileImageAnalyzerDeployment(ctx con
 		updated = true
 	}
 
-	if existingDeployment.Spec.Template.Annotations[sensitiveVersionAnnotation] != sensitiveVersion {
+	if k8sutils.SetSensitiveVersion(&existingDeployment.Spec.Template, sensitiveVersion) {
 		log.V(1).Info("Updating FalconImageAnalyzer Deployment: sensitive Secret changed")
-		if existingDeployment.Spec.Template.Annotations == nil {
-			existingDeployment.Spec.Template.Annotations = map[string]string{}
-		}
-		existingDeployment.Spec.Template.Annotations[sensitiveVersionAnnotation] = sensitiveVersion
 		updated = true
 	}
 

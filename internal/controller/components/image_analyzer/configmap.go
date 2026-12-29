@@ -60,24 +60,11 @@ func (ia *ImageAnalyzer) sensitiveData() map[string][]byte {
 	return pkgcommon.SplitSensitiveEnv(ia.buildEnv())
 }
 
-// reconcileSensitiveSecret syncs the Secret holding the sensitive keys and reports whether an existing Secret changed,
-// so the caller can roll the pods. A Secret created here changes nothing for running pods: the Deployment that starts
-// loading it rolls through its own template update.
-func (ia *ImageAnalyzer) reconcileSensitiveSecret(ctx context.Context) (bool, error) {
-	existing := &corev1.Secret{}
-	err := pkgcommon.GetNamespacedObject(ctx, ia.r, ia.r.GetK8sReader(),
-		types.NamespacedName{Name: pkgcommon.SensitiveSecretName(pkgcommon.FCGImageAnalyzerConfigMapName), Namespace: ia.cfg.InstallNamespace}, existing)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return false, err
-	}
-	before := existing.ResourceVersion
-
-	after, err := k8sutils.SyncSensitiveSecret(ctx, ia.r, ia.r.GetK8sReader(), ia.r.GetScheme(), ia.cfg.Owner,
+// reconcileSensitiveSecret syncs the Secret holding the sensitive keys and returns its resourceVersion, which
+// reconcileDeployment records on the pod template so that a credential change rolls the pods.
+func (ia *ImageAnalyzer) reconcileSensitiveSecret(ctx context.Context) (string, error) {
+	return k8sutils.SyncSensitiveSecret(ctx, ia.r, ia.r.GetK8sReader(), ia.r.GetScheme(), ia.cfg.Owner,
 		pkgcommon.FCGImageAnalyzerConfigMapName, ia.cfg.InstallNamespace, pkgcommon.FCGImageAnalyzerComponentName, ia.sensitiveData())
-	if err != nil {
-		return false, err
-	}
-	return before != "" && before != after, nil
 }
 
 // buildEnv returns the full Image Analyzer environment, including the sensitive keys.

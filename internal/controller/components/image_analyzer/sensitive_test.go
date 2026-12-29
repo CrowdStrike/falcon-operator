@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
+	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/internal/controller/components"
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
 	corev1 "k8s.io/api/core/v1"
@@ -165,8 +166,9 @@ func TestReconcile_SecretChangeRollsPods(t *testing.T) {
 	if _, err := ia.Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile() error: %v", err)
 	}
-	if got := getDeployment(t, r).Spec.Template.Annotations[configVersionKey]; got != "" {
-		t.Fatalf("%s = %q after the first reconcile, want unset", configVersionKey, got)
+	before := getDeployment(t, r).Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation]
+	if before == "" {
+		t.Fatalf("%s unset after the first reconcile, want the Secret resourceVersion", k8sutils.SensitiveVersionAnnotation)
 	}
 
 	ia.cfg.FalconAPI.ClientSecret = "rotated-client-secret"
@@ -174,8 +176,13 @@ func TestReconcile_SecretChangeRollsPods(t *testing.T) {
 		t.Fatalf("Reconcile() error: %v", err)
 	}
 	dep := getDeployment(t, r)
-	if got := dep.Spec.Template.Annotations[configVersionKey]; got != "1" {
-		t.Errorf("%s = %q after the client secret changed, want 1", configVersionKey, got)
+	secret := &corev1.Secret{}
+	if err := r.Get(ctx, sensitiveSecretKey, secret); err != nil {
+		t.Fatal(err)
+	}
+	if got := dep.Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation]; got == before || got != secret.ResourceVersion {
+		t.Errorf("%s = %q after the client secret changed, want the new Secret resourceVersion %q (was %q)",
+			k8sutils.SensitiveVersionAnnotation, got, secret.ResourceVersion, before)
 	}
 	for k, v := range dep.Spec.Template.Annotations {
 		if strings.Contains(v, "rotated-client-secret") {
@@ -184,15 +191,49 @@ func TestReconcile_SecretChangeRollsPods(t *testing.T) {
 	}
 }
 
+// TestReconcile_SecretChangeRollsPodsAfterFailedRollout covers a reconcile that writes the new Secret and then fails
+// before it rolls the Deployment. The next reconcile finds the Secret already up to date, so the rollout must follow
+// from the version recorded on the Deployment rather than from a change seen in the failed reconcile.
+func TestReconcile_SecretChangeRollsPodsAfterFailedRollout(t *testing.T) {
+	ctx := context.Background()
+	r, _, ia := newReconcilingIA(t)
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+	before := getDeployment(t, r).Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation]
+
+	// The failed reconcile: the Secret is written, the Deployment is not.
+	ia.cfg.FalconAPI.ClientSecret = "rotated-client-secret"
+	if _, err := ia.reconcileSensitiveSecret(ctx); err != nil {
+		t.Fatalf("reconcileSensitiveSecret() error: %v", err)
+	}
+
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+	if got := getDeployment(t, r).Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation]; got == before {
+		t.Errorf("%s still %q, want the pods rolled for the Secret written by the failed reconcile",
+			k8sutils.SensitiveVersionAnnotation, got)
+	}
+}
+
 func TestReconcile_UnchangedSecretDoesNotRollPods(t *testing.T) {
 	ctx := context.Background()
 	r, _, ia := newReconcilingIA(t)
-	for range 3 {
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+	first := getDeployment(t, r).Spec.Template
+	for range 2 {
 		if _, err := ia.Reconcile(ctx); err != nil {
 			t.Fatalf("Reconcile() error: %v", err)
 		}
 	}
-	if got := getDeployment(t, r).Spec.Template.Annotations[configVersionKey]; got != "" {
+	last := getDeployment(t, r).Spec.Template
+	if got, want := last.Annotations[k8sutils.SensitiveVersionAnnotation], first.Annotations[k8sutils.SensitiveVersionAnnotation]; got != want {
+		t.Errorf("%s changed from %q to %q with unchanged config", k8sutils.SensitiveVersionAnnotation, want, got)
+	}
+	if got := last.Annotations[configVersionKey]; got != "" {
 		t.Errorf("%s = %q with unchanged config, want unset", configVersionKey, got)
 	}
 }

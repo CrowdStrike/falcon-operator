@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
+	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/internal/controller/common/sensorversion"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -161,7 +162,7 @@ func TestReconcile_ExistingDeploymentGainsSecretRef(t *testing.T) {
 
 	old := getInjectorDeployment(t, r)
 	old.Spec.Template.Spec.Containers[0].EnvFrom = old.Spec.Template.Spec.Containers[0].EnvFrom[:1]
-	delete(old.Spec.Template.Annotations, sensitiveVersionAnnotation)
+	delete(old.Spec.Template.Annotations, k8sutils.SensitiveVersionAnnotation)
 	require.NoError(t, r.Client.Update(context.Background(), old))
 
 	reconcileInjector(t, r, fc)
@@ -169,7 +170,7 @@ func TestReconcile_ExistingDeploymentGainsSecretRef(t *testing.T) {
 	upgraded := getInjectorDeployment(t, r)
 	envFrom := upgraded.Spec.Template.Spec.Containers[0].EnvFrom
 	assert.True(t, loadsSecret(envFrom, injectorSecretName), "envFrom = %+v, want a secretRef to %s", envFrom, injectorSecretName)
-	assert.NotEmpty(t, upgraded.Spec.Template.Annotations[sensitiveVersionAnnotation])
+	assert.NotEmpty(t, upgraded.Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation])
 }
 
 // Pods read their environment once at start, so a token rotation that leaves the ConfigMap alone must still change the
@@ -187,8 +188,8 @@ func TestReconcile_TokenChangeRollsPods(t *testing.T) {
 
 	assert.Equal(t, cmBefore.Data, getInjectorConfigMap(t, r).Data, "the ConfigMap must be unaffected by the token")
 	assert.Equal(t, rotated, string(getInjectorSecret(t, r).Data[provisionTokenKey]))
-	assert.NotEmpty(t, after.Spec.Template.Annotations[sensitiveVersionAnnotation])
-	assert.NotEqual(t, before.Spec.Template.Annotations[sensitiveVersionAnnotation], after.Spec.Template.Annotations[sensitiveVersionAnnotation],
+	assert.NotEmpty(t, after.Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation])
+	assert.NotEqual(t, before.Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation], after.Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation],
 		"the pod template must change when only the token changes")
 
 	// A quiet reconcile must not keep rolling the pods.

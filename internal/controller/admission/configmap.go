@@ -85,22 +85,12 @@ func (r *FalconAdmissionReconciler) sensitiveData(falconAdmission *falconv1alpha
 	return common.SplitSensitiveEnv(common.MakeSensorEnvMap(falconAdmission.Spec.Falcon))
 }
 
-// reconcileSensitiveSecret syncs the Secret holding the sensitive keys of the ConfigMap. It reports whether the data of
-// an existing Secret changed, so the pods can be restarted to load it.
-func (r *FalconAdmissionReconciler) reconcileSensitiveSecret(ctx context.Context, falconAdmission *falconv1alpha1.FalconAdmission) (bool, error) {
-	cmName := falconAdmission.Name + "-config"
-	data := r.sensitiveData(falconAdmission)
-
-	existing := &corev1.Secret{}
-	err := common.GetNamespacedObject(ctx, r.Client, r.Reader, types.NamespacedName{Name: common.SensitiveSecretName(cmName), Namespace: falconAdmission.Spec.InstallNamespace}, existing)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return false, err
-	}
-	// A new Secret is not a change to running pods; only an existing Secret whose data differs is.
-	changed := err == nil && !(len(existing.Data) == 0 && len(data) == 0) && !reflect.DeepEqual(existing.Data, data)
-
-	_, err = k8sutils.SyncSensitiveSecret(ctx, r.Client, r.Reader, r.Scheme, falconAdmission, cmName, falconAdmission.Spec.InstallNamespace, common.FalconAdmissionController, data)
-	return changed, err
+// reconcileSensitiveSecret syncs the Secret holding the sensitive keys of the configuration and returns its
+// resourceVersion, which reconcileAdmissionDeployment records on the pod template so that a credential change rolls
+// the pods.
+func (r *FalconAdmissionReconciler) reconcileSensitiveSecret(ctx context.Context, falconAdmission *falconv1alpha1.FalconAdmission) (string, error) {
+	return k8sutils.SyncSensitiveSecret(ctx, r.Client, r.Reader, r.Scheme, falconAdmission, falconAdmission.Name+"-config",
+		falconAdmission.Spec.InstallNamespace, common.FalconAdmissionController, r.sensitiveData(falconAdmission))
 }
 
 func (r *FalconAdmissionReconciler) newConfigMap(ctx context.Context, name string, falconAdmission *falconv1alpha1.FalconAdmission) (*corev1.ConfigMap, error) {

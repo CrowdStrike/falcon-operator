@@ -26,10 +26,6 @@ const (
 	agentMaxConsumerThreads = "1"
 )
 
-// sensitiveVersionAnnotation records the resourceVersion of the sensitive Secret on the pod template, so a credential
-// change rolls the pods. Never the credentials themselves, which anyone who can read the Deployment could see.
-const sensitiveVersionAnnotation = "falcon.sensitive.version"
-
 // reconcileConfigMap syncs the sensitive Secret, then the ConfigMap, and reports whether an existing ConfigMap changed.
 // The Secret goes first so that a pod started from the old template, which does not load it yet, still finds the
 // credentials in the ConfigMap. It also returns the resourceVersion of the Secret.

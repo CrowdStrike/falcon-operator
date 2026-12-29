@@ -234,7 +234,7 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	// The Secret must exist before the ConfigMap loses the sensitive keys and before the DaemonSet references it.
-	secretUpdated, err := r.handleSensitiveSecret(ctx, config, nodesensor)
+	sensitiveVersion, err := r.handleSensitiveSecret(ctx, config, nodesensor)
 	if err != nil {
 		logger.Error(err, "error handling sensitive secret")
 		return ctrl.Result{}, err
@@ -300,6 +300,7 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	err = common.GetNamespacedObject(ctx, r.Client, r.Reader, types.NamespacedName{Name: nodesensor.Name, Namespace: nodesensor.Spec.InstallNamespace}, daemonset)
 	if err != nil && errors.IsNotFound(err) {
 		ds := assets.Daemonset(nodesensor.Name, image, serviceAccount, nodesensor)
+		k8sutils.SetSensitiveVersion(&ds.Spec.Template, sensitiveVersion)
 
 		err := controllerutil.SetControllerReference(nodesensor, ds, r.Scheme)
 		if err != nil {
@@ -359,13 +360,14 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		allowlistUpdate := updateDaemonSetAllowlistLabel(dsUpdate, dsTarget, logger)
 		tolsUpdate, err := r.updateDaemonSetTolerations(ctx, dsUpdate, nodesensor, logger)
 		pullSecretUpdate := r.updateImagePullSecrets(dsUpdate, dsTarget, logger)
+		sensitiveUpdate := k8sutils.SetSensitiveVersion(&dsUpdate.Spec.Template, sensitiveVersion)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
 
 		// Update the daemonset and re-spin pods with changes
 		if containerUpdates || containerEnvUpdates || tolsUpdate || affUpdate ||
-			volumeUpdates || pc || allowlistUpdate || pullSecretUpdate || updated || secretUpdated {
+			volumeUpdates || pc || allowlistUpdate || pullSecretUpdate || updated || sensitiveUpdate {
 			err = r.Update(ctx, dsUpdate)
 			if err != nil {
 				err = r.conditionsUpdate(falconv1alpha1.ConditionDaemonSetReady,
@@ -576,22 +578,11 @@ func (r *FalconNodeSensorReconciler) handlePriorityClass(ctx context.Context, no
 	return nil
 }
 
-// handleSensitiveSecret creates and updates the Secret holding the sensitive keys that are kept out of the node sensor
-// configmap. It reports whether the existing Secret's data changed, so the pods can be restarted to load it.
-func (r *FalconNodeSensorReconciler) handleSensitiveSecret(ctx context.Context, config *node.ConfigCache, nodesensor *falconv1alpha1.FalconNodeSensor) (bool, error) {
-	cmName := assets.DaemonsetConfigMapName(nodesensor)
-	data := config.SensitiveEnvVars()
-
-	existing := &corev1.Secret{}
-	err := common.GetNamespacedObject(ctx, r.Client, r.Reader, types.NamespacedName{Name: common.SensitiveSecretName(cmName), Namespace: nodesensor.Spec.InstallNamespace}, existing)
-	if err != nil && !errors.IsNotFound(err) {
-		return false, err
-	}
-	// A new Secret is not a change to running pods; only an existing Secret whose data differs is.
-	changed := err == nil && !(len(existing.Data) == 0 && len(data) == 0) && !reflect.DeepEqual(existing.Data, data)
-
-	_, err = k8sutils.SyncSensitiveSecret(ctx, r.Client, r.Reader, r.Scheme, nodesensor, cmName, nodesensor.Spec.InstallNamespace, common.FalconKernelSensor, data)
-	return changed, err
+// handleSensitiveSecret syncs the Secret holding the sensitive keys of the sensor configuration and returns its
+// resourceVersion, which the DaemonSet records on its pod template so that a credential change restarts the pods.
+func (r *FalconNodeSensorReconciler) handleSensitiveSecret(ctx context.Context, config *node.ConfigCache, nodesensor *falconv1alpha1.FalconNodeSensor) (string, error) {
+	return k8sutils.SyncSensitiveSecret(ctx, r.Client, r.Reader, r.Scheme, nodesensor, assets.DaemonsetConfigMapName(nodesensor),
+		nodesensor.Spec.InstallNamespace, common.FalconKernelSensor, config.SensitiveEnvVars())
 }
 
 // handleConfigMaps creates and updates the node sensor configmap
