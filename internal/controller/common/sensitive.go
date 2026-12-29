@@ -9,6 +9,7 @@ import (
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -38,11 +39,32 @@ func SyncSensitiveSecret(ctx context.Context, c client.Client, reader client.Rea
 		return "", fmt.Errorf("unable to get Secret %s: %w", desired.Name, err)
 	}
 
+	// A Secret of the same name that owner does not control may be the user's, so it is never taken over or written.
+	if !metav1.IsControlledBy(existing, owner) {
+		return "", fmt.Errorf("secret %s/%s already exists and is not managed by %s %s: rename or remove it",
+			namespace, desired.Name, owner.GetObjectKind().GroupVersionKind().Kind, owner.GetName())
+	}
+
+	// The labels put the Secret in the manager cache, so they are restored if they were removed.
+	labelsChanged := false
+	for k, v := range desired.Labels {
+		if existing.Labels[k] != v {
+			if existing.Labels == nil {
+				existing.Labels = map[string]string{}
+			}
+			existing.Labels[k] = v
+			labelsChanged = true
+		}
+	}
+
 	// An empty Data and a nil Data are the same Secret.
-	if len(existing.Data) == 0 && len(data) == 0 || reflect.DeepEqual(existing.Data, data) {
+	dataChanged := !(len(existing.Data) == 0 && len(data) == 0) && !reflect.DeepEqual(existing.Data, data)
+	if !dataChanged && !labelsChanged {
 		return existing.ResourceVersion, nil
 	}
-	existing.Data = data
+	if dataChanged {
+		existing.Data = data
+	}
 	if err := c.Update(ctx, existing); err != nil {
 		return "", fmt.Errorf("unable to update Secret %s: %w", existing.Name, err)
 	}

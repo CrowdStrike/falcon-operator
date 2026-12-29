@@ -121,3 +121,60 @@ func TestSyncSensitiveSecret_EmptyDataCreatesEmptySecret(t *testing.T) {
 		t.Errorf("Secret data = %v, want empty", got.Data)
 	}
 }
+
+func TestSyncSensitiveSecret_RefusesSecretNotControlledByOwner(t *testing.T) {
+	ctx := context.Background()
+	foreign := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "falcon-config-secret", Namespace: "falcon-system"},
+		Data:       map[string][]byte{"user-key": []byte("user-value")},
+	}
+	c, scheme, owner := sensitiveSecretTestClient(t, foreign)
+
+	_, err := SyncSensitiveSecret(ctx, c, c, scheme, owner, "falcon-config", "falcon-system", "test-component",
+		map[string][]byte{"FALCONCTL_OPT_PROVISIONING_TOKEN": []byte("0123abcd")})
+	if err == nil {
+		t.Fatal("SyncSensitiveSecret() error = nil, want an error for a Secret the owner does not control")
+	}
+
+	got := &corev1.Secret{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "falcon-config-secret", Namespace: "falcon-system"}, got); err != nil {
+		t.Fatalf("Get Secret: %v", err)
+	}
+	if string(got.Data["user-key"]) != "user-value" || len(got.Data) != 1 {
+		t.Errorf("Secret data = %v, want the user's data left unchanged", got.Data)
+	}
+	if len(got.OwnerReferences) != 0 {
+		t.Errorf("Secret owner references = %+v, want none added", got.OwnerReferences)
+	}
+}
+
+func TestSyncSensitiveSecret_RestoresLabelsOnUpdate(t *testing.T) {
+	ctx := context.Background()
+	c, scheme, owner := sensitiveSecretTestClient(t)
+	data := map[string][]byte{"FALCONCTL_OPT_PROVISIONING_TOKEN": []byte("0123abcd")}
+	if _, err := SyncSensitiveSecret(ctx, c, c, scheme, owner, "falcon-config", "falcon-system", "test-component", data); err != nil {
+		t.Fatalf("SyncSensitiveSecret() error: %v", err)
+	}
+
+	// An owned Secret whose labels were removed is no longer in the label-filtered manager cache.
+	existing := &corev1.Secret{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "falcon-config-secret", Namespace: "falcon-system"}, existing); err != nil {
+		t.Fatalf("Get Secret: %v", err)
+	}
+	existing.Labels = nil
+	if err := c.Update(ctx, existing); err != nil {
+		t.Fatalf("Update Secret: %v", err)
+	}
+
+	if _, err := SyncSensitiveSecret(ctx, c, c, scheme, owner, "falcon-config", "falcon-system", "test-component", data); err != nil {
+		t.Fatalf("SyncSensitiveSecret() error: %v", err)
+	}
+
+	got := &corev1.Secret{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "falcon-config-secret", Namespace: "falcon-system"}, got); err != nil {
+		t.Fatalf("Get Secret: %v", err)
+	}
+	if !IsCached(got) {
+		t.Errorf("Secret labels = %v, want the labels that put it in the manager cache", got.Labels)
+	}
+}
