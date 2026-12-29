@@ -57,10 +57,12 @@ func (n *NodeSensor) Reconcile(ctx context.Context) (ctrl.Result, error) {
 	if err := n.reconcilePriorityClass(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := n.reconcileConfigMap(ctx); err != nil {
+	// The Secret must exist before the ConfigMap loses the sensitive keys, so a pod started from the old template
+	// still finds the credentials in one of them.
+	if err := n.reconcileSensitiveSecret(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := n.reconcileSensitiveSecret(ctx); err != nil {
+	if err := n.reconcileConfigMap(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := n.reconcileClusterRoleBinding(ctx); err != nil {

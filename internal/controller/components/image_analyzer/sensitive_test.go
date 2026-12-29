@@ -2,6 +2,7 @@ package image_analyzer
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -10,11 +11,14 @@ import (
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const (
@@ -233,5 +237,50 @@ func TestCleanup_DeletesSensitiveSecret(t *testing.T) {
 	}
 	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); !apierrors.IsNotFound(err) {
 		t.Errorf("expected Secret %s to be deleted, got %v", sensitiveSecretKey.Name, err)
+	}
+}
+
+// TestReconcile_KeepsClientSecretInConfigMapWhenSecretWriteFails covers an upgrade from an operator that kept the
+// client secret in the ConfigMap. Until the Secret is written, pods started from the old template only find it in the
+// ConfigMap, so a failed Secret write must leave it there.
+func TestReconcile_KeepsClientSecretInConfigMapWhenSecretWriteFails(t *testing.T) {
+	ctx := context.Background()
+	r, _, ia := newReconcilingIA(t)
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+
+	// Rewind to what an older operator left behind: the client secret in the ConfigMap and no Secret.
+	cmKey := types.NamespacedName{Name: pkgcommon.FCGImageAnalyzerConfigMapName, Namespace: testNamespace}
+	cm := &corev1.ConfigMap{}
+	if err := r.Get(ctx, cmKey, cm); err != nil {
+		t.Fatal(err)
+	}
+	cm.Data["AGENT_CLIENT_SECRET"] = testClientSecret
+	if err := r.Update(ctx, cm); err != nil {
+		t.Fatal(err)
+	}
+	secretName := pkgcommon.SensitiveSecretName(pkgcommon.FCGImageAnalyzerConfigMapName)
+	if err := r.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: testNamespace}}); err != nil {
+		t.Fatal(err)
+	}
+
+	r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*corev1.Secret); ok && obj.GetName() == secretName {
+				return errors.New("secret write refused")
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	if _, err := ia.Reconcile(ctx); err == nil {
+		t.Fatal("Reconcile() succeeded, want an error while the Secret cannot be written")
+	}
+
+	if err := r.Get(ctx, cmKey, cm); err != nil {
+		t.Fatal(err)
+	}
+	if got := cm.Data["AGENT_CLIENT_SECRET"]; got != testClientSecret {
+		t.Errorf("ConfigMap AGENT_CLIENT_SECRET = %q, want it kept until the Secret holding it is written", got)
 	}
 }

@@ -312,22 +312,13 @@ func (r *FalconContainerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 	}
 
-	sensitive, err := r.reconcileConfigMap(ctx, log, falconContainer)
+	sensitiveVersion, err := r.reconcileConfigMap(ctx, log, falconContainer)
 	if err != nil {
 		err = r.StatusUpdate(ctx, req, log, falconContainer, falconv1alpha1.ConditionFailed, metav1.ConditionFalse, "Reconciling", fmt.Sprintf("failed to reconcile injector ConfigMap: %v", err))
 		if err != nil {
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{}, fmt.Errorf("failed to reconcile injector ConfigMap: %v", err)
-	}
-
-	sensitiveVersion, err := r.reconcileSensitiveSecret(ctx, falconContainer, sensitive)
-	if err != nil {
-		err = r.StatusUpdate(ctx, req, log, falconContainer, falconv1alpha1.ConditionFailed, metav1.ConditionFalse, "Reconciling", fmt.Sprintf("failed to reconcile injector sensitive Secret: %v", err))
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{}, fmt.Errorf("failed to reconcile injector sensitive Secret: %v", err)
 	}
 
 	if _, err = r.reconcileDeployment(ctx, log, falconContainer, sensitiveVersion); err != nil {

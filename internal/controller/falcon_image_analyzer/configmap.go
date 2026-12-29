@@ -30,17 +30,23 @@ const (
 // change rolls the pods. Never the credentials themselves, which anyone who can read the Deployment could see.
 const sensitiveVersionAnnotation = "falcon.sensitive.version"
 
-// reconcileConfigMap syncs the ConfigMap and reports whether an existing one changed. It also returns the sensitive keys
-// split out of the configuration, which belong in the Secret synced by reconcileSensitiveSecret.
-func (r *FalconImageAnalyzerReconciler) reconcileConfigMap(ctx context.Context, req ctrl.Request, log logr.Logger, falconImageAnalyzer *falconv1alpha1.FalconImageAnalyzer) (bool, map[string][]byte, error) {
+// reconcileConfigMap syncs the sensitive Secret, then the ConfigMap, and reports whether an existing ConfigMap changed.
+// The Secret goes first so that a pod started from the old template, which does not load it yet, still finds the
+// credentials in the ConfigMap. It also returns the resourceVersion of the Secret.
+func (r *FalconImageAnalyzerReconciler) reconcileConfigMap(ctx context.Context, req ctrl.Request, log logr.Logger, falconImageAnalyzer *falconv1alpha1.FalconImageAnalyzer) (bool, string, error) {
 	name := falconImageAnalyzer.Name + "-config"
 	cm, sensitive, err := r.newConfigMap(ctx, name, falconImageAnalyzer)
 	if err != nil {
-		return false, nil, err
+		return false, "", err
+	}
+
+	sensitiveVersion, err := r.reconcileSensitiveSecret(ctx, falconImageAnalyzer, sensitive)
+	if err != nil {
+		return false, "", err
 	}
 
 	updated, err := r.applyConfigMap(ctx, req, log, falconImageAnalyzer, cm)
-	return updated, sensitive, err
+	return updated, sensitiveVersion, err
 }
 
 // applyConfigMap creates the ConfigMap, or updates it when its Data has drifted, and reports whether it did the latter.

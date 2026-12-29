@@ -239,12 +239,7 @@ func (r *FalconImageAnalyzerReconciler) Reconcile(ctx context.Context, req ctrl.
 		}
 	}
 
-	configUpdated, sensitive, err := r.reconcileConfigMap(ctx, req, log, falconImageAnalyzer)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-
-	sensitiveVersion, err := r.reconcileSensitiveSecret(ctx, falconImageAnalyzer, sensitive)
+	configUpdated, sensitiveVersion, err := r.reconcileConfigMap(ctx, req, log, falconImageAnalyzer)
 	if err != nil {
 		return ctrl.Result{}, err
 	}

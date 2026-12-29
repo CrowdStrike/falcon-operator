@@ -23,15 +23,20 @@ func (r *FalconContainerReconciler) reconcileRegistryCABundleConfigMap(ctx conte
 	return r.reconcileGenericConfigMap(registryCABundleConfigMapName, r.newCABundleConfigMap, ctx, log, falconContainer)
 }
 
-// reconcileConfigMap syncs the injector ConfigMap and returns the sensitive keys split out of its configuration, which
-// belong in the Secret synced by reconcileSensitiveSecret.
-func (r *FalconContainerReconciler) reconcileConfigMap(ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer) (map[string][]byte, error) {
+// reconcileConfigMap syncs the sensitive Secret, then the injector ConfigMap, and returns the resourceVersion of the
+// Secret. The Secret goes first so that a pod started from the old template, which does not load it yet, still finds
+// the credentials in the ConfigMap.
+func (r *FalconContainerReconciler) reconcileConfigMap(ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer) (string, error) {
 	configMap, sensitive, err := r.newConfigMap(ctx, log, falconContainer)
 	if err != nil {
-		return nil, fmt.Errorf("unable to render expected configmap: %v", err)
+		return "", fmt.Errorf("unable to render expected configmap: %v", err)
+	}
+	sensitiveVersion, err := r.reconcileSensitiveSecret(ctx, falconContainer, sensitive)
+	if err != nil {
+		return "", fmt.Errorf("failed to reconcile injector sensitive Secret: %v", err)
 	}
 	_, err = r.applyConfigMap(ctx, log, falconContainer, configMap)
-	return sensitive, err
+	return sensitiveVersion, err
 }
 
 func (r *FalconContainerReconciler) reconcileGenericConfigMap(name string, genFunc func(context.Context, logr.Logger, *falconv1alpha1.FalconContainer) (*corev1.ConfigMap, error), ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer) (*corev1.ConfigMap, error) {

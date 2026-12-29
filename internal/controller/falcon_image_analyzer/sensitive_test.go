@@ -2,6 +2,7 @@ package falcon
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const (
@@ -200,4 +202,33 @@ func TestReconcile_NoAnnotationHoldsCredentials(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestReconcile_KeepsCredentialsInConfigMapWhenSecretWriteFails covers an upgrade from an operator that kept the client
+// credentials in the ConfigMap. Until the Secret is written, pods started from the old template only find them in the
+// ConfigMap, so a failed Secret write must leave them there.
+func TestReconcile_KeepsCredentialsInConfigMapWhenSecretWriteFails(t *testing.T) {
+	r, fia := newAnalyzerTest(t)
+	reconcileAnalyzer(t, r, fia)
+
+	// Rewind to what an older operator left behind: the client secret in the ConfigMap and no Secret.
+	ctx := context.Background()
+	cm := getAnalyzerConfigMap(t, r)
+	cm.Data["AGENT_CLIENT_SECRET"] = testClientSecret
+	require.NoError(t, r.Update(ctx, cm))
+	require.NoError(t, r.Delete(ctx, getAnalyzerSecret(t, r)))
+
+	r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*corev1.Secret); ok && obj.GetName() == analyzerSecretName {
+				return errors.New("secret write refused")
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: fia.Name}})
+	require.Error(t, err, "the reconcile must fail while the Secret cannot be written")
+
+	assert.Equal(t, testClientSecret, getAnalyzerConfigMap(t, r).Data["AGENT_CLIENT_SECRET"],
+		"the ConfigMap lost the client secret before the Secret holding it was written")
 }

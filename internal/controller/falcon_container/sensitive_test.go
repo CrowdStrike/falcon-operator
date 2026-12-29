@@ -2,6 +2,7 @@ package falcon
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const (
@@ -210,4 +212,34 @@ func TestReconcile_NoAnnotationHoldsToken(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestReconcile_KeepsTokenInConfigMapWhenSecretWriteFails covers an upgrade from an operator that kept the token in the
+// ConfigMap. Until the Secret is written, injector pods started from the old template only find the token in the
+// ConfigMap, so a failed Secret write must leave it there.
+func TestReconcile_KeepsTokenInConfigMapWhenSecretWriteFails(t *testing.T) {
+	r, fc := newInjectorTest(t)
+	reconcileInjector(t, r, fc)
+
+	// Rewind to what an older operator left behind: the token in the ConfigMap and no Secret.
+	ctx := context.Background()
+	cm := getInjectorConfigMap(t, r)
+	cm.Data[provisionTokenKey] = testProvisionToken
+	require.NoError(t, r.Client.Update(ctx, cm))
+	require.NoError(t, r.Client.Delete(ctx, getInjectorSecret(t, r)))
+
+	errSecretWrite := errors.New("secret write refused")
+	r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*corev1.Secret); ok && obj.GetName() == injectorSecretName {
+				return errSecretWrite
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: fc.Name}})
+	require.Error(t, err, "the reconcile must fail while the Secret cannot be written")
+
+	assert.Equal(t, testProvisionToken, getInjectorConfigMap(t, r).Data[provisionTokenKey],
+		"the ConfigMap lost the token before the Secret holding it was written")
 }
