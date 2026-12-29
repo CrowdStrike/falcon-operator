@@ -589,13 +589,15 @@ var _ = Describe("FalconAdmission controller", func() {
 
 			It("rolls the Deployment when only the token changes, and not otherwise", func() {
 				markPodReady()
+				By("Waiting for the Deployment to be older than 5 seconds so reconcile updates it")
+				time.Sleep(6 * time.Second)
 				reconcileAdmission()
-				reconcileAdmission()
-				before := getDeployment().Spec.Template.Annotations["falcon.config.version"]
+				before := getDeployment().Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation]
+				Expect(before).NotTo(BeEmpty())
 
-				By("Reconciling again without changes leaves the rollout version alone")
+				By("Reconciling again without changes leaves the recorded Secret version alone")
 				reconcileAdmission()
-				Expect(getDeployment().Spec.Template.Annotations["falcon.config.version"]).To(Equal(before))
+				Expect(getDeployment().Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation]).To(Equal(before))
 
 				By("Changing only the provisioning token")
 				cr := &falconv1alpha1.FalconAdmission{}
@@ -607,7 +609,32 @@ var _ = Describe("FalconAdmission controller", func() {
 				secret, err := getSecret()
 				Expect(err).NotTo(HaveOccurred())
 				Expect(string(secret.Data[tokenKey])).To(Equal("4567cdef"))
-				Expect(getDeployment().Spec.Template.Annotations["falcon.config.version"]).NotTo(Equal(before))
+				Expect(getDeployment().Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation]).
+					To(And(Equal(secret.ResourceVersion), Not(Equal(before))))
+			})
+
+			It("rolls the Deployment for a token changed while no admission pod was Ready", func() {
+				By("Waiting for the Deployment to be older than 5 seconds so reconcile updates it")
+				time.Sleep(6 * time.Second)
+				reconcileAdmission()
+				before := getDeployment().Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation]
+
+				By("Changing the token while no pod is Ready, which requeues before the restart check")
+				cr := &falconv1alpha1.FalconAdmission{}
+				Expect(k8sClient.Get(ctx, admissionNamespacedName, cr)).To(Succeed())
+				cr.Spec.Falcon.PToken = "4567cdef"
+				Expect(k8sClient.Update(ctx, cr)).To(Succeed())
+				reconcileAdmission()
+
+				By("Reconciling once a pod is Ready, when the Secret is already up to date")
+				markPodReady()
+				reconcileAdmission()
+
+				secret, err := getSecret()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(secret.Data[tokenKey])).To(Equal("4567cdef"))
+				Expect(getDeployment().Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation]).
+					To(And(Equal(secret.ResourceVersion), Not(Equal(before))))
 			})
 		})
 

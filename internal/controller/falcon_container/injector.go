@@ -7,6 +7,7 @@ import (
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	"github.com/crowdstrike/falcon-operator/internal/controller/assets"
+	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/go-logr/logr"
 	"github.com/operator-framework/operator-lib/proxy"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -26,11 +27,6 @@ const (
 	injectorConfigMapName         = "falcon-sidecar-injector-config"
 	registryCABundleConfigMapName = "falcon-sidecar-registry-certs"
 )
-
-// sensitiveVersionAnnotation records the resourceVersion of the injector's sensitive Secret on the pod template, so a
-// credential change rolls the injector pods. Never the credentials themselves, which anyone who can read the Deployment
-// could see.
-const sensitiveVersionAnnotation = "falcon.sensitive.version"
 
 func (r *FalconContainerReconciler) reconcileInjectorTLSSecret(ctx context.Context, log logr.Logger, falconContainer *falconv1alpha1.FalconContainer) (*corev1.Secret, error) {
 	existingInjectorTLSSecret := &corev1.Secret{}
@@ -80,7 +76,7 @@ func (r *FalconContainerReconciler) reconcileDeployment(ctx context.Context, log
 	}
 
 	deployment := assets.SideCarDeployment(injectorName, falconContainer.Spec.InstallNamespace, common.FalconSidecarSensor, imageUri, falconContainer)
-	deployment.Spec.Template.Annotations[sensitiveVersionAnnotation] = sensitiveVersion
+	k8sutils.SetSensitiveVersion(&deployment.Spec.Template, sensitiveVersion)
 
 	if !r.OpenShift {
 		var runAsUser int64 = 1234
@@ -146,11 +142,7 @@ func (r *FalconContainerReconciler) reconcileDeployment(ctx context.Context, log
 		update = true
 	}
 
-	if existingDeployment.Spec.Template.Annotations[sensitiveVersionAnnotation] != sensitiveVersion {
-		if existingDeployment.Spec.Template.Annotations == nil {
-			existingDeployment.Spec.Template.Annotations = map[string]string{}
-		}
-		existingDeployment.Spec.Template.Annotations[sensitiveVersionAnnotation] = sensitiveVersion
+	if k8sutils.SetSensitiveVersion(&existingDeployment.Spec.Template, sensitiveVersion) {
 		update = true
 	}
 

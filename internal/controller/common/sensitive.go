@@ -48,3 +48,21 @@ func SyncSensitiveSecret(ctx context.Context, c client.Client, reader client.Rea
 	}
 	return existing.ResourceVersion, nil
 }
+
+// SensitiveVersionAnnotation records the resourceVersion of a workload's sensitive Secret on its pod template, so a
+// credential change rolls the pods. It holds the version rather than the credentials, which anyone who can read the
+// workload could see. Since the version is stored on the workload, a rollout that fails is retried on the next
+// reconcile instead of being lost.
+const SensitiveVersionAnnotation = "falcon.sensitive.version"
+
+// SetSensitiveVersion records version on template and reports whether it differed from the recorded one.
+func SetSensitiveVersion(template *corev1.PodTemplateSpec, version string) bool {
+	if template.Annotations[SensitiveVersionAnnotation] == version {
+		return false
+	}
+	if template.Annotations == nil {
+		template.Annotations = map[string]string{}
+	}
+	template.Annotations[SensitiveVersionAnnotation] = version
+	return true
+}

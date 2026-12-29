@@ -269,7 +269,7 @@ func (r *FalconAdmissionReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 
 	// The Secret must exist before the ConfigMap loses the sensitive keys and before the Deployment references it.
-	secretUpdated, err := r.reconcileSensitiveSecret(ctx, falconAdmission)
+	sensitiveVersion, err := r.reconcileSensitiveSecret(ctx, falconAdmission)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -294,7 +294,7 @@ func (r *FalconAdmissionReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, err
 	}
 
-	err = r.reconcileAdmissionDeployment(ctx, req, log, falconAdmission)
+	err = r.reconcileAdmissionDeployment(ctx, req, log, falconAdmission, sensitiveVersion)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -309,7 +309,7 @@ func (r *FalconAdmissionReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
-	if configUpdated || secretUpdated || clusterNameConfigUpdated || serviceUpdated || webhookUpdated || serviceAccountUpdateRequiresRestart {
+	if configUpdated || clusterNameConfigUpdated || serviceUpdated || webhookUpdated || serviceAccountUpdateRequiresRestart {
 		err = r.admissionDeploymentUpdate(ctx, req, log, falconAdmission)
 		if err != nil {
 			return ctrl.Result{}, err
@@ -553,7 +553,9 @@ func (r *FalconAdmissionReconciler) reconcileAdmissionValidatingWebHook(ctx cont
 	return false, nil
 }
 
-func (r *FalconAdmissionReconciler) reconcileAdmissionDeployment(ctx context.Context, req ctrl.Request, log logr.Logger, falconAdmission *falconv1alpha1.FalconAdmission) error {
+// reconcileAdmissionDeployment creates or updates the Deployment. sensitiveVersion is the resourceVersion of the
+// sensitive Secret, recorded on the pod template so that a credential change rolls the pods.
+func (r *FalconAdmissionReconciler) reconcileAdmissionDeployment(ctx context.Context, req ctrl.Request, log logr.Logger, falconAdmission *falconv1alpha1.FalconAdmission, sensitiveVersion string) error {
 	imageUri, err := r.imageUri(ctx, falconAdmission)
 	if err != nil {
 		return fmt.Errorf("unable to determine falcon container image URI: %v", err)
@@ -566,6 +568,7 @@ func (r *FalconAdmissionReconciler) reconcileAdmissionDeployment(ctx context.Con
 
 	existingDeployment := &appsv1.Deployment{}
 	dep := assets.AdmissionDeployment(falconAdmission.Name, falconAdmission.Spec.InstallNamespace, common.FalconAdmissionController, imageUri, falconAdmission, log)
+	k8sutils.SetSensitiveVersion(&dep.Spec.Template, sensitiveVersion)
 
 	if len(proxy.ReadProxyVarsFromEnv()) > 0 {
 		for i, container := range dep.Spec.Template.Spec.Containers {
@@ -603,6 +606,11 @@ func (r *FalconAdmissionReconciler) reconcileAdmissionDeployment(ctx context.Con
 		}
 
 		updated := false
+
+		if k8sutils.SetSensitiveVersion(&existingDeployment.Spec.Template, sensitiveVersion) {
+			log.V(1).Info("Updating FalconAdmission Deployment: sensitive Secret changed")
+			updated = true
+		}
 
 		if !reflect.DeepEqual(dep.Spec.Template.Spec.ImagePullSecrets, existingDeployment.Spec.Template.Spec.ImagePullSecrets) {
 			log.V(1).Info("Updating FalconAdmission Deployment: ImagePullSecrets changed",

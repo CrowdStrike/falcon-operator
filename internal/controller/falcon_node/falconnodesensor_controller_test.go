@@ -554,6 +554,37 @@ var _ = Describe("FalconNodeSensor controller", func() {
 					return errors.IsNotFound(k8sClient.Get(ctx, podKey, &corev1.Pod{}))
 				}, 6*time.Second, 500*time.Millisecond).Should(BeTrue())
 			})
+
+			It("restarts the sensor pods for a token written to the Secret by a reconcile that failed to restart them", func() {
+				pod := &corev1.Pod{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "sensor-pod",
+						Namespace: sensorNamespacedName.Namespace,
+						Labels:    common.CRLabels("daemonset", NodeSensorName, common.FalconKernelSensor),
+					},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "sensor", Image: "example.com/image:test"}}},
+				}
+				Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+				podKey := client.ObjectKeyFromObject(pod)
+
+				By("Writing the new token to the Secret the way a reconcile that then failed would have")
+				secret, err := getSecret()
+				Expect(err).NotTo(HaveOccurred())
+				secret.Data[cmKey] = []byte("4567cdef")
+				Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+				cr := &falconv1alpha1.FalconNodeSensor{}
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, cr)).To(Succeed())
+				cr.Spec.Falcon.PToken = "4567cdef"
+				Expect(k8sClient.Update(ctx, cr)).To(Succeed())
+
+				By("Reconciling, when the Secret is already up to date")
+				reconcileSensor(1)
+
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, &appsv1.DaemonSet{})).To(Succeed())
+				Eventually(func() bool {
+					return errors.IsNotFound(k8sClient.Get(ctx, podKey, &corev1.Pod{}))
+				}, 6*time.Second, 500*time.Millisecond).Should(BeTrue())
+			})
 		})
 
 		Context("with a deprecation event recorder", func() {
