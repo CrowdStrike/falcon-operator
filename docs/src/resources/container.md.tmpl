@@ -295,6 +295,12 @@ injector:
 
 Create the AI-DR secret named by `aidrSecretName` in each target namespace; see [Managing Your Own AI-DR Secret](#managing-your-own-ai-dr-secret).
 
+> [!NOTE]
+> With `useExistingSecret: true`, the operator does not create the AI-DR secret in any namespace, including namespaces
+> created later, so you must create it in each new namespace before AITap can send events from it. Setting
+> `aidrCollectorApiToken` instead lets the operator copy the secret into the target namespaces each time it reconciles
+> the FalconContainer, but stores the token in the resource and will be deprecated in the next release.
+
 AITap will be enabled in:
 - All other namespaces **except** reserved system namespaces
 
