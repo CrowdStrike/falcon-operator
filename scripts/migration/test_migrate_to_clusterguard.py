@@ -2702,6 +2702,29 @@ def test_no_credentials_means_no_secret_and_no_falcon_secret_change():
     assert "falconSecret" not in spec
 
 
+def test_no_credentials_warns_that_falcon_secret_is_needed():
+    spec, warnings, _ = run_secrets("""\
+  deployNodeSensor: true
+""")
+    assert "falconSecret" not in spec
+    assert any("falconSecret is not enabled" in w for w in warnings)
+
+
+def test_no_credentials_with_private_registry_and_no_image_analyzer_needs_no_falcon_secret():
+    """A FalconClusterGuard pulling from a private registry without the image analyzer never calls the Falcon API."""
+    spec, warnings, secrets = run_secrets("""\
+  deployAdmissionController: true
+  deployImageAnalyzer: false
+  falconAdmission:
+    registry:
+      type: acr
+""")
+    assert spec["falconClusterGuard"].get("imageAnalyzer", {}).get("enabled") is not True
+    assert spec["falconClusterGuard"]["registry"]["type"] == "private"
+    assert secrets == []
+    assert not any("falconSecret is not enabled" in w for w in warnings)
+
+
 def test_empty_falcon_api_is_removed_once_credentials_move():
     spec, _, _ = run_secrets("""\
   falcon_api:

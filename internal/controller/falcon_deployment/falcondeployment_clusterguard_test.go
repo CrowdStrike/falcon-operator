@@ -396,6 +396,52 @@ var _ = Describe("FalconDeployment deployClusterGuard validation", func() {
 		Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
 	})
 
+	// The FalconDeployment controller merges falconClusterGuard over the top-level fields, so a falconSecret enabled
+	// only there still reaches the FalconClusterGuard.
+	It("should accept deployClusterGuard with a falconSecret enabled only under falconClusterGuard", func() {
+		spec := legacyOff(map[string]interface{}{
+			"falconClusterGuard": map[string]interface{}{
+				"falconSecret": map[string]interface{}{"enabled": true, "namespace": "falcon-secrets", "secretName": "falcon-secret"},
+			},
+		})
+		resource := newFalconDeployment("cg-section-secret", spec)
+		Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+	})
+
+	// A FalconClusterGuard pulling from a private registry without the image analyzer needs no API credentials, so the
+	// FalconDeployment that creates it must not demand them either.
+	It("should accept deployClusterGuard without a falconSecret for a private registry without the image analyzer", func() {
+		spec := legacyOff(map[string]interface{}{
+			"falcon_api":         map[string]interface{}{"cloud_region": "us-1", "cid": "1234567890ABCDEF1234567890ABCDEF-12"},
+			"falconClusterGuard": map[string]interface{}{"registry": map[string]interface{}{"type": "private"}},
+		})
+		resource := newFalconDeployment("cg-private-registry", spec)
+		Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+	})
+
+	It("should reject deployClusterGuard without a falconSecret for a private registry with the image analyzer", func() {
+		spec := legacyOff(map[string]interface{}{
+			"falconClusterGuard": map[string]interface{}{
+				"registry":      map[string]interface{}{"type": "private"},
+				"imageAnalyzer": map[string]interface{}{"enabled": true},
+			},
+		})
+		err := k8sClient.Create(ctx, newFalconDeployment("cg-private-registry-iar", spec))
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("FalconClusterGuard only reads"))
+	})
+
+	It("should reject deployClusterGuard without a falconSecret for the crowdstrike registry", func() {
+		spec := legacyOff(map[string]interface{}{
+			"falconClusterGuard": map[string]interface{}{"registry": map[string]interface{}{"type": "crowdstrike"}},
+		})
+		err := k8sClient.Create(ctx, newFalconDeployment("cg-crowdstrike-registry", spec))
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("FalconClusterGuard only reads"))
+	})
+
 	It("should accept deployClusterGuard with the legacy components off", func() {
 		resource := newFalconDeployment("cg-legacy-off", legacyOff(map[string]interface{}{"deployContainerSensor": true,
 			"falconSecret": map[string]interface{}{"enabled": true, "namespace": "falcon-secrets", "secretName": "falcon-secret"}}))
