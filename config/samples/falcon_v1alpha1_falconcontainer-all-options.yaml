@@ -28,7 +28,7 @@ spec:
     aph: this.proxy.com
     app: 8080
     tags:
-      - test-cluster
+      - sidecar
       - tags1
       - tags2
     billing: metered
