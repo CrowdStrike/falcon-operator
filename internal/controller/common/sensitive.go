@@ -48,14 +48,3 @@ func SyncSensitiveSecret(ctx context.Context, c client.Client, reader client.Rea
 	}
 	return existing.ResourceVersion, nil
 }
-
-// SensitiveEnvFrom returns the envFrom source that loads the sensitive keys split from the ConfigMap configMapName. It
-// is required, like the ConfigMap source, so a missing Secret blocks the pod rather than starting the sensor without
-// its credentials.
-func SensitiveEnvFrom(configMapName string) corev1.EnvFromSource {
-	return corev1.EnvFromSource{
-		SecretRef: &corev1.SecretEnvSource{
-			LocalObjectReference: corev1.LocalObjectReference{Name: pkgcommon.SensitiveSecretName(configMapName)},
-		},
-	}
-}

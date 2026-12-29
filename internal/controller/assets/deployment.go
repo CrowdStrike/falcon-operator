@@ -201,12 +201,7 @@ func SideCarDeployment(name string, namespace string, component string, imageUri
 										},
 									},
 								},
-								// The ConfigMap's sensitive keys. Not common.SensitiveEnvFrom, which imports this package.
-								{
-									SecretRef: &corev1.SecretEnvSource{
-										LocalObjectReference: corev1.LocalObjectReference{Name: common.SensitiveSecretName(injectorConfigMapName)},
-									},
-								},
+								common.SensitiveEnvFrom(injectorConfigMapName),
 							},
 							Ports: []corev1.ContainerPort{
 								{
@@ -390,12 +385,8 @@ func ImageAnalyzerDeployment(name string, namespace string, component string, im
 										},
 									},
 								},
-								// The ConfigMap's sensitive keys. Not common.SensitiveEnvFrom, which imports this package.
-								{
-									SecretRef: &corev1.SecretEnvSource{
-										LocalObjectReference: corev1.LocalObjectReference{Name: common.SensitiveSecretName(name + "-config")},
-									},
-								},
+								// The ConfigMap's sensitive keys.
+								common.SensitiveEnvFrom(name + "-config"),
 							},
 							VolumeMounts: volumeMounts,
 						},
@@ -771,8 +762,7 @@ func AdmissionDeployment(name string, namespace string, component string, imageU
 	}
 }
 
-// admissionEnvFrom loads the sensor ConfigMap and the Secret holding the sensitive keys split from it. The Secret is
-// built inline since common.SensitiveEnvFrom imports this package.
+// admissionEnvFrom loads the sensor ConfigMap and the Secret holding the sensitive keys split from it.
 func admissionEnvFrom(configMapName string) []corev1.EnvFromSource {
 	return []corev1.EnvFromSource{
 		{
@@ -780,11 +770,7 @@ func admissionEnvFrom(configMapName string) []corev1.EnvFromSource {
 				LocalObjectReference: corev1.LocalObjectReference{Name: configMapName},
 			},
 		},
-		{
-			SecretRef: &corev1.SecretEnvSource{
-				LocalObjectReference: corev1.LocalObjectReference{Name: common.SensitiveSecretName(configMapName)},
-			},
-		},
+		common.SensitiveEnvFrom(configMapName),
 	}
 }
 
@@ -991,12 +977,7 @@ func ImageAnalyzerDeploymentFromConfig(
 										},
 									},
 								},
-								// The ConfigMap's sensitive keys. Not common.SensitiveEnvFrom, which imports this package.
-								{
-									SecretRef: &corev1.SecretEnvSource{
-										LocalObjectReference: corev1.LocalObjectReference{Name: common.SensitiveSecretName(configMapName)},
-									},
-								},
+								common.SensitiveEnvFrom(configMapName),
 							},
 							VolumeMounts: volumeMounts,
 						},

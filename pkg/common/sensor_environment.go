@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
 )
 
 func MakeSensorEnvMap(falconSensor falconv1alpha1.FalconSensor) map[string]string {
@@ -70,4 +71,15 @@ func SplitSensitiveEnv(data map[string]string) map[string][]byte {
 // SensitiveSecretName returns the name of the Secret holding the sensitive keys split from the ConfigMap configMapName.
 func SensitiveSecretName(configMapName string) string {
 	return configMapName + "-secret"
+}
+
+// SensitiveEnvFrom returns the envFrom source that loads the sensitive keys split from the ConfigMap configMapName. It
+// is required, like the ConfigMap source, so a missing Secret blocks the pod rather than starting the sensor without
+// its credentials.
+func SensitiveEnvFrom(configMapName string) corev1.EnvFromSource {
+	return corev1.EnvFromSource{
+		SecretRef: &corev1.SecretEnvSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: SensitiveSecretName(configMapName)},
+		},
+	}
 }

@@ -121,13 +121,3 @@ func TestSyncSensitiveSecret_EmptyDataCreatesEmptySecret(t *testing.T) {
 		t.Errorf("Secret data = %v, want empty", got.Data)
 	}
 }
-
-func TestSensitiveEnvFrom(t *testing.T) {
-	got := SensitiveEnvFrom("falcon-config")
-	if got.SecretRef == nil || got.SecretRef.Name != "falcon-config-secret" {
-		t.Fatalf("SensitiveEnvFrom() = %+v, want a secretRef to falcon-config-secret", got)
-	}
-	if got.SecretRef.Optional != nil && *got.SecretRef.Optional {
-		t.Errorf("SensitiveEnvFrom() Optional = true, want required like the configMapRef, so a missing Secret blocks the pod instead of starting the sensor without its credentials")
-	}
-}

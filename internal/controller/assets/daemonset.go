@@ -335,14 +335,8 @@ func Daemonset(dsName, image, serviceAccount string, node *falconv1alpha1.Falcon
 										},
 									},
 								},
-								{
-									// Sensitive values live in a Secret rather than the ConfigMap.
-									SecretRef: &corev1.SecretEnvSource{
-										LocalObjectReference: corev1.LocalObjectReference{
-											Name: common.SensitiveSecretName(DaemonsetConfigMapName(node)),
-										},
-									},
-								},
+								// Sensitive values live in a Secret rather than the ConfigMap.
+								common.SensitiveEnvFrom(DaemonsetConfigMapName(node)),
 							},
 							VolumeMounts: []corev1.VolumeMount{
 								{
