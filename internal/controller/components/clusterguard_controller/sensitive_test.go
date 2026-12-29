@@ -2,13 +2,17 @@ package clusterguard_controller
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const testProvisioningToken = "0123abcd"
@@ -206,5 +210,51 @@ func TestCleanup_DeletesSensitiveSecret(t *testing.T) {
 	}
 	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); !apierrors.IsNotFound(err) {
 		t.Errorf("expected Secret %s to be deleted, got %v", sensitiveSecretKey.Name, err)
+	}
+}
+
+// TestReconcile_KeepsProvisioningTokenInConfigMapWhenSecretWriteFails covers an upgrade from an operator that kept the
+// provisioning token in the ConfigMap. Until the Secret is written, pods started from the old template only find it in
+// the ConfigMap, so a failed Secret write must leave it there.
+func TestReconcile_KeepsProvisioningTokenInConfigMapWhenSecretWriteFails(t *testing.T) {
+	ctx := context.Background()
+	r, _, a := newTestController(t)
+	a.cfg.Falcon.PToken = testProvisioningToken
+	if _, err := a.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+
+	// Rewind to what an older operator left behind: the provisioning token in the ConfigMap and no Secret.
+	cmKey := types.NamespacedName{Name: pkgcommon.ClusterGuardControllerConfigMapName, Namespace: testNamespace}
+	cm := &corev1.ConfigMap{}
+	if err := r.Get(ctx, cmKey, cm); err != nil {
+		t.Fatal(err)
+	}
+	cm.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"] = testProvisioningToken
+	if err := r.Update(ctx, cm); err != nil {
+		t.Fatal(err)
+	}
+	secretName := pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardControllerConfigMapName)
+	if err := r.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: testNamespace}}); err != nil {
+		t.Fatal(err)
+	}
+
+	r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*corev1.Secret); ok && obj.GetName() == secretName {
+				return errors.New("secret write refused")
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	if _, err := a.Reconcile(ctx); err == nil {
+		t.Fatal("Reconcile() succeeded, want an error while the Secret cannot be written")
+	}
+
+	if err := r.Get(ctx, cmKey, cm); err != nil {
+		t.Fatal(err)
+	}
+	if got := cm.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]; got != testProvisioningToken {
+		t.Errorf("ConfigMap FALCONCTL_OPT_PROVISIONING_TOKEN = %q, want it kept until the Secret holding it is written", got)
 	}
 }
