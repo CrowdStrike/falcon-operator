@@ -1,6 +1,6 @@
 # Falcon Node Sensor Installation.
 #
-# REQUIRED: Please fill in your CrowdStrike Falcon credentials bellow.
+# REQUIRED: Please fill in the namespace and name of the Secret with your CrowdStrike Falcon credentials below.
 #
 # To learn more about FalconNodeSensor resource please consult documentation at
 # https://github.com/CrowdStrike/falcon-operator/tree/main/docs/node
@@ -17,9 +17,11 @@ metadata:
     crowdstrike.com/provider: crowdstrike
   name: falcon-node-sensor
 spec:
+  falconSecret:
+    enabled: true
+    namespace: PLEASE_FILL_IN
+    secretName: PLEASE_FILL_IN
   falcon_api:
-    client_id: PLEASE_FILL_IN
-    client_secret: PLEASE_FILL_IN
     cloud_region: autodiscover
   falcon:
     trace: none

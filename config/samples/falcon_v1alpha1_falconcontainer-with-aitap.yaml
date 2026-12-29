@@ -1,6 +1,6 @@
 # Falcon Container Installation with AITap AI-DR support.
 #
-# REQUIRED: Please fill in your CrowdStrike Falcon credentials and AITap AI-DR token below.
+# REQUIRED: Please fill in the Secrets with your CrowdStrike Falcon credentials and AITap AI-DR token below.
 #
 # To learn more about FalconContainer resource please consult documentation at
 # https://github.com/CrowdStrike/falcon-operator/tree/main/docs/container
@@ -18,9 +18,11 @@ metadata:
     crowdstrike.com/provider: crowdstrike
   name: falcon-container-sensor
 spec:
+  falconSecret:
+    enabled: true
+    namespace: PLEASE_FILL_IN
+    secretName: PLEASE_FILL_IN
   falcon_api:
-    client_id: PLEASE_FILL_IN
-    client_secret: PLEASE_FILL_IN
     cloud_region: autodiscover
   registry:
     type: crowdstrike
@@ -31,7 +33,8 @@ spec:
       - aitap
   injector:
     aitap:
-      aidrCollectorApiToken: PLEASE_FILL_IN
+      useExistingSecret: true
+      aidrSecretName: PLEASE_FILL_IN
       aidrCollectorBaseApiUrl: PLEASE_FILL_IN
       namespaces:
         - default

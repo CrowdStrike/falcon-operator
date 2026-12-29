@@ -15,9 +15,11 @@ metadata:
     crowdstrike.com/provider: crowdstrike
   name: falcon-sidecar-sensor
 spec:
+  falconSecret:
+    enabled: true
+    namespace: PLEASE_FILL_IN
+    secretName: PLEASE_FILL_IN
   falcon_api:
-    client_id: PLEASE_FILL_IN
-    client_secret: PLEASE_FILL_IN
     cloud_region: autodiscover
     # (optional, default is derived from the API Key pair)
     cid: 00001111222233334444555566667777-12

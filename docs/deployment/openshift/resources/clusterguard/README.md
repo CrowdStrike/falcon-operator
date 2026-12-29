@@ -18,7 +18,7 @@ Falcon Cluster Guard (FCG) is a unified Kubernetes security service built around
 > `FalconClusterGuard` is recommended for new deployments. `FalconNodeSensor`, `FalconAdmission`, and `FalconImageAnalyzer` remain supported, but FalconClusterGuard does not install while any of them exist in the cluster. To move to FalconClusterGuard, delete them first; see [Install Steps](#install-steps).
 
 ### FalconClusterGuard CR Configuration using CrowdStrike API Keys
-FalconClusterGuard reads the CrowdStrike API Keys, and the provisioning token, **only from a k8s secret** named by [`falconSecret`](#falcon-secret-settings). They cannot be set in the FalconClusterGuard resource, so they are never stored in plain text in it. When you provide them, the operator fetches your Falcon Customer ID (CID) and pulls the Falcon Cluster Guard image from the CrowdStrike registry for you.
+FalconClusterGuard reads the CrowdStrike API Keys, and the provisioning token, **only from a k8s secret** named by [`falconSecret`](#falcon-secret-settings). They cannot be set in the FalconClusterGuard resource. When you provide them, the operator fetches your Falcon Customer ID (CID) and pulls the Falcon Cluster Guard image from the CrowdStrike registry for you.
 
 `falconSecret` is required, and the API server rejects the resource without it, unless `registry.type` is `private` and the Image Analyzer is not enabled. In that case, set `falcon.cid` and `image`; see [Image and Registry](#image-and-registry).
 

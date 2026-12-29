@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	// DeprecatedInlineSecretReason is the reason of the Warning event emitted for secrets stored in the resource spec.
-	DeprecatedInlineSecretReason = "DeprecatedInlineSecret"
+	// DeprecatedInlineValueReason is the reason of the Warning event emitted for values set directly in the resource spec.
+	DeprecatedInlineValueReason = "DeprecatedInlineValue"
 
 	deprecationAction = "Reconcile"
 
@@ -72,7 +72,7 @@ func FalconDeploymentInlineSecretFields(spec *v1alpha1.FalconDeploymentSpec) []s
 	return fields
 }
 
-// DeprecationWarner emits a Warning event for secrets stored in plain text in a resource spec. The zero value is ready
+// DeprecationWarner emits a Warning event for credential fields set directly in a resource spec. The zero value is ready
 // to use. Each reconciler owns one, so a warning is emitted once per object generation rather than on every requeue,
 // and again when the user edits the spec.
 type DeprecationWarner struct {
@@ -115,8 +115,8 @@ func (w *DeprecationWarner) Warn(recorder events.EventRecorder, obj client.Objec
 		replacements = append(replacements, "aitap.useExistingSecret with aitap.aidrSecretName")
 	}
 
-	recorder.Eventf(obj, nil, corev1.EventTypeWarning, DeprecatedInlineSecretReason, deprecationAction,
-		"%s stored in plain text in the resource is deprecated; use %s instead",
+	recorder.Eventf(obj, nil, corev1.EventTypeWarning, DeprecatedInlineValueReason, deprecationAction,
+		"%s set in the resource will be deprecated in the next release; use %s instead",
 		strings.Join(fields, ", "), strings.Join(replacements, " and "))
 }
 

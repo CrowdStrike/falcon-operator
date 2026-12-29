@@ -16,6 +16,15 @@ To start the FalconImageAnalyzer installation using CrowdStrike API Keys to allo
 > * Falcon Container Image: **Read/Write**
 > * Falcon Images Download: **Read**
 
+Create the Falcon secret before you apply the FalconImageAnalyzer. See [Falcon Secret Settings](#falcon-secret-settings) for all supported keys:
+
+```bash
+kubectl create namespace $FALCON_SECRET_NAMESPACE
+kubectl create secret generic falcon-secret -n $FALCON_SECRET_NAMESPACE \
+--from-literal=falcon-client-id=$FALCON_CLIENT_ID \
+--from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET
+```
+
 Example:
 
 ```yaml
@@ -24,13 +33,18 @@ kind: FalconImageAnalyzer
 metadata:
   name: falcon-image-analyzer
 spec:
+  falconSecret:
+    enabled: true
+    namespace: PLEASE_FILL_IN
+    secretName: PLEASE_FILL_IN
   falcon_api:
-    client_id: PLEASE_FILL_IN
-    client_secret: PLEASE_FILL_IN
     cloud_region: us-1
   registry:
     type: crowdstrike
 ```
+
+> [!NOTE]
+> Setting `falcon_api.client_id` and `falcon_api.client_secret` directly in the resource will be deprecated in the next release. Use [`falconSecret`](#falcon-secret-settings) instead.
 
 ### Version Support Matrix
 
@@ -49,8 +63,8 @@ spec:
 #### Falcon API Settings
 | Spec                     | Description                                                                                                                                                                                                                          |
 |:-------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| falcon_api.client_id     | (optional) CrowdStrike API Client ID. Deprecated: stored in plain text; use [`falconSecret`](#falcon-secret-settings). |
-| falcon_api.client_secret | (optional) CrowdStrike API Client Secret. Deprecated: stored in plain text; use [`falconSecret`](#falcon-secret-settings). |
+| falcon_api.client_id     | (optional) CrowdStrike API Client ID. Will be deprecated in the next release; use [`falconSecret`](#falcon-secret-settings). |
+| falcon_api.client_secret | (optional) CrowdStrike API Client Secret. Will be deprecated in the next release; use [`falconSecret`](#falcon-secret-settings). |
 | falcon_api.cloud_region  | (optional) CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, us-3, eu-1, us-gov-1, us-gov-2);<br> Falcon API credentials or [Falcon Secret with credentials](#falcon-secret-settings) are required if `cloud_region: autodiscover`;<br> `autodiscover` cannot be used for us-gov-1 or us-gov-2 |
 | falcon_api.cid           | (optional) CrowdStrike Falcon CID API override; Required for us-gov-2                                                                                                                                                                                       |
 

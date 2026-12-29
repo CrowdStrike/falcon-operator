@@ -353,9 +353,11 @@ kind: FalconNodeSensor
 metadata:
   name: falcon-node-sensor
 spec:
+  falconSecret:
+    enabled: true
+    namespace: <secret_namespace>
+    secretName: falcon-node-sensor-secret
   falcon_api:
-    client_id: <client_id>
-    client_secret: <client_secret>
     cloud_region: autodiscover
 node:
   image: private.registry/falcon-sensor:sha256:ef5b80182894bba37c23aeea2748683bde186914b28e193708e6919c2549d396

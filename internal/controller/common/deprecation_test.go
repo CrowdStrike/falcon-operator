@@ -93,10 +93,13 @@ func TestDeprecationWarner_WarnsOnceNamingFieldsWithoutValues(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("got %d events, want exactly 1: %v", len(got), got)
 	}
-	for _, want := range []string{"Warning", DeprecatedInlineSecretReason, "spec.falcon_api.client_secret", "spec.falcon.provisioning_token", "falconSecret"} {
+	for _, want := range []string{"Warning", DeprecatedInlineValueReason, "spec.falcon_api.client_secret", "spec.falcon.provisioning_token", "falconSecret"} {
 		if !strings.Contains(got[0], want) {
 			t.Errorf("event %q does not contain %q", got[0], want)
 		}
+	}
+	if want := "will be deprecated in the next release; use falconSecret instead"; !strings.Contains(got[0], want) {
+		t.Errorf("event %q does not contain %q", got[0], want)
 	}
 	for _, leaked := range []string{testClientSecret, testToken} {
 		if strings.Contains(got[0], leaked) {

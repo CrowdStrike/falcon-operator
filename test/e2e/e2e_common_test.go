@@ -87,25 +87,17 @@ func getCredentials() (client_id string, client_secret string) {
 	return client_id, client_secret
 }
 
-func updateManifestApiCreds(manifest string) {
-	falconClientID, falconClientSecret := getCredentials()
-
-	if falconClientID != "" && falconClientSecret != "" {
-		err := utils.ReplaceInFile(
-			filepath.Join(projectDir, manifest),
-			"client_id: PLEASE_FILL_IN", fmt.Sprintf("client_id: %s", falconClientID))
-		ExpectWithOffset(1, err).NotTo(HaveOccurred())
-		err = utils.ReplaceInFile(filepath.Join(projectDir, manifest),
-			"client_secret: PLEASE_FILL_IN", fmt.Sprintf("client_secret: %s", falconClientSecret))
-		ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	}
-}
-
 // ensureFalconSecret creates the Falcon API credentials secret, and its namespace, from FALCON_CLIENT_ID and
 // FALCON_CLIENT_SECRET. It reports false without creating anything when they are not set. Applying instead of
 // creating lets every test that needs the secret call it, whichever ran before. The credentials reach kubectl through
 // its environment, never its arguments.
 func ensureFalconSecret() (bool, error) {
+	return ensureFalconSecretNamed(falconSecretName)
+}
+
+// ensureFalconSecretNamed is ensureFalconSecret for a secret with a name other than falconSecretName, such as the
+// name GKE Autopilot requires.
+func ensureFalconSecretNamed(secretName string) (bool, error) {
 	falconClientID, falconClientSecret := getCredentials()
 	if falconClientID == "" || falconClientSecret == "" {
 		return false, nil
@@ -117,37 +109,69 @@ func ensureFalconSecret() (bool, error) {
 	}
 	secretCmd := exec.Command("sh", "-c",
 		fmt.Sprintf("kubectl create secret generic %s -n %s --from-literal=falcon-client-id=\"$FALCON_CLIENT_ID\" --from-literal=falcon-client-secret=\"$FALCON_CLIENT_SECRET\" --dry-run=client -o yaml | kubectl apply -f -",
-			falconSecretName, falconSecretNamespace))
+			secretName, falconSecretNamespace))
 	if _, err := utils.Run(secretCmd); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
+// addFalconSecretToManifest creates the Falcon API credentials secret and points the falconSecret of the manifest at it.
+// The credentials are never written to the manifest.
 func addFalconSecretToManifest(manifest string) {
+	addNamedFalconSecretToManifest(manifest, falconSecretName, true)
+}
+
+// addNamedFalconSecretToManifest is addFalconSecretToManifest for a secret named secretName. Set replaceSecretName to
+// false when the manifest already holds the secret name, as the GKE Autopilot sample does.
+func addNamedFalconSecretToManifest(manifest, secretName string, replaceSecretName bool) {
 	By("creating a k8s secret with Falcon API credentials")
-	created, err := ensureFalconSecret()
+	created, err := ensureFalconSecretNamed(secretName)
 	ExpectWithOffset(2, err).NotTo(HaveOccurred())
 	if created {
 		err = utils.ReplaceInFile(filepath.Join(projectDir, manifest),
 			"namespace: PLEASE_FILL_IN", fmt.Sprintf("namespace: %s", falconSecretNamespace))
-		ExpectWithOffset(1, err).NotTo(HaveOccurred())
-		err = utils.ReplaceInFile(filepath.Join(projectDir, manifest),
-			"secretName: PLEASE_FILL_IN", fmt.Sprintf("secretName: %s", falconSecretName))
-		ExpectWithOffset(1, err).NotTo(HaveOccurred())
+		ExpectWithOffset(2, err).NotTo(HaveOccurred())
+		if replaceSecretName {
+			err = utils.ReplaceInFile(filepath.Join(projectDir, manifest),
+				"secretName: PLEASE_FILL_IN", fmt.Sprintf("secretName: %s", secretName))
+			ExpectWithOffset(2, err).NotTo(HaveOccurred())
+		}
 	}
 }
 
-func updateManifestWithAITapToken(manifest string) {
+// aitapSecretName is the AI-DR secret the e2e tests create for a FalconContainer that uses useExistingSecret.
+const aitapSecretName = "e2e-aitap-aidr-secret"
+
+// aitapSecretNamespace is the namespace the AITap sample enables AITap for.
+const aitapSecretNamespace = "default"
+
+// createAITapSecret creates the AI-DR secret the AITap sample references with useExistingSecret, with the token in the
+// `.collector-aidr-token` key the injector reads, and points the manifest's aidrSecretName at it. The token comes from
+// FALCON_AIDR_TOKEN and reaches kubectl through its stdin, never its arguments.
+func createAITapSecret(manifest string) {
 	aidrToken := os.Getenv("FALCON_AIDR_TOKEN")
 	if aidrToken == "" {
 		aidrToken = "test-aidr-token-placeholder"
 		By("FALCON_AIDR_TOKEN not set, using placeholder token for testing")
 	}
 
-	By("updating manifest with AITap AI-DR token")
-	err := utils.ReplaceInFile(filepath.Join(projectDir, manifest),
-		"aidrCollectorApiToken: PLEASE_FILL_IN", fmt.Sprintf("aidrCollectorApiToken: %s", aidrToken))
+	By("creating the AITap AI-DR secret")
+	cmd := exec.Command("sh", "-c",
+		fmt.Sprintf("kubectl create secret generic %s -n %s --from-file=.collector-aidr-token=/dev/stdin --dry-run=client -o yaml | kubectl apply -f -",
+			aitapSecretName, aitapSecretNamespace))
+	cmd.Stdin = strings.NewReader(aidrToken)
+	_, err := utils.Run(cmd)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+
+	err = utils.ReplaceInFile(filepath.Join(projectDir, manifest),
+		"aidrSecretName: PLEASE_FILL_IN", fmt.Sprintf("aidrSecretName: %s", aitapSecretName))
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+}
+
+func deleteAITapSecret() {
+	cmd := exec.Command("kubectl", "delete", "secret", aitapSecretName, "-n", aitapSecretNamespace, "--ignore-not-found=true")
+	_, err := utils.Run(cmd)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 }
 
@@ -164,24 +188,32 @@ func updateManifestWithAITapBaseURL(manifest string) {
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 }
 
+// validateAITapSecrets checks the AI-DR secret created by createAITapSecret is in place and that the injector is
+// configured to read it, rather than a secret the operator would have created from an inline token.
 func validateAITapSecrets() {
 	By("validating AITap AI-DR secret exists in default namespace")
-	cmd := exec.Command("kubectl", "get", "secret", "falcon-aitap-aidr-secret", "-n", "default")
+	cmd := exec.Command("kubectl", "get", "secret", aitapSecretName, "-n", aitapSecretNamespace)
 	output, err := utils.Run(cmd)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	ExpectWithOffset(1, string(output)).To(ContainSubstring("falcon-aitap-aidr-secret"))
+	ExpectWithOffset(1, string(output)).To(ContainSubstring(aitapSecretName))
 
 	By("validating AITap AI-DR secret contains .collector-aidr-token key")
-	cmd = exec.Command("kubectl", "get", "secret", "falcon-aitap-aidr-secret", "-n", "default", "-o", "jsonpath={.data.\\.collector-aidr-token}")
+	cmd = exec.Command("kubectl", "get", "secret", aitapSecretName, "-n", aitapSecretNamespace, "-o", "jsonpath={.data.\\.collector-aidr-token}")
 	output, err = utils.Run(cmd)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	ExpectWithOffset(1, len(output)).To(BeNumerically(">", 0))
+
+	By("validating the operator did not create its default AI-DR secret")
+	cmd = exec.Command("kubectl", "get", "secret", "falcon-aitap-aidr-secret", "-n", aitapSecretNamespace, "--ignore-not-found=true", "-o", "name")
+	output, err = utils.Run(cmd)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	ExpectWithOffset(1, strings.TrimSpace(string(output))).To(BeEmpty())
 
 	By("validating ConfigMap contains AITap environment variables")
 	cmd = exec.Command("kubectl", "get", "configmap", "falcon-sidecar-injector-config", "-n", "falcon-system", "-o", "jsonpath={.data.FALCON_AITAP_AIDR_SECRET_NAME}")
 	output, err = utils.Run(cmd)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	ExpectWithOffset(1, string(output)).To(Equal("falcon-aitap-aidr-secret"))
+	ExpectWithOffset(1, string(output)).To(Equal(aitapSecretName))
 }
 
 func (c crConfig) validateInitContainerReadOnlyRootFilesystem() {
@@ -202,8 +234,8 @@ func fcgBuildStage() falconv1alpha1.FalconBuildStage {
 	return falconv1alpha1.FalconBuildStage(os.Getenv("FCG_BUILD_STAGE"))
 }
 
-// loadManifest reads a manifest file, unmarshals it into the provided object, and updates credentials. A
-// FalconClusterGuard gets a falconSecret that names a secret created here, the other kinds inline credentials.
+// loadManifest reads a manifest file, unmarshals it into the provided object, and points its falconSecret at a secret
+// created here with the Falcon API credentials.
 func loadManifest(manifest string, obj any) error {
 	manifestPath := filepath.Join(projectDir, manifest)
 	data, err := os.ReadFile(manifestPath)
@@ -232,27 +264,26 @@ func loadManifest(manifest string, obj any) error {
 		return nil
 	}
 
-	falconClientID, falconClientSecret := getCredentials()
-	if falconClientID == "" || falconClientSecret == "" {
+	created, err := ensureFalconSecret()
+	if err != nil {
+		return err
+	}
+	if !created {
 		return nil
 	}
 
+	falconSecret := falconv1alpha1.FalconSecret{Enabled: true, Namespace: falconSecretNamespace, SecretName: falconSecretName}
 	switch v := obj.(type) {
 	case *falconv1alpha1.FalconImageAnalyzer:
-		v.Spec.FalconAPI.ClientId = falconClientID
-		v.Spec.FalconAPI.ClientSecret = falconClientSecret
+		v.Spec.FalconSecret = falconSecret
 	case *falconv1alpha1.FalconAdmission:
-		v.Spec.FalconAPI.ClientId = falconClientID
-		v.Spec.FalconAPI.ClientSecret = falconClientSecret
+		v.Spec.FalconSecret = falconSecret
 	case *falconv1alpha1.FalconNodeSensor:
-		v.Spec.FalconAPI.ClientId = falconClientID
-		v.Spec.FalconAPI.ClientSecret = falconClientSecret
+		v.Spec.FalconSecret = falconSecret
 	case *falconv1alpha1.FalconContainer:
-		v.Spec.FalconAPI.ClientId = falconClientID
-		v.Spec.FalconAPI.ClientSecret = falconClientSecret
+		v.Spec.FalconSecret = falconSecret
 	case *falconv1alpha1.FalconDeployment:
-		v.Spec.FalconAPI.ClientId = falconClientID
-		v.Spec.FalconAPI.ClientSecret = falconClientSecret
+		v.Spec.FalconSecret = falconSecret
 	}
 
 	return nil
@@ -273,8 +304,8 @@ func applyManifest(obj any, namespace string) error {
 	return err
 }
 
-// applyManifestFile reads a manifest file, injects Falcon API credentials (or, for FalconClusterGuard, a falconSecret)
-// into the raw YAML map (avoiding Go struct round-trip which zeroes unset enum fields), and
+// applyManifestFile reads a manifest file, points its falconSecret at a secret with the Falcon API credentials in
+// the raw YAML map (avoiding Go struct round-trip which zeroes unset enum fields), and
 // applies it via kubectl. Use this instead of loadManifest+applyManifest when the
 // manifest contains enum fields that must not be serialized as empty strings.
 func applyManifestFile(manifest string) error {
@@ -292,32 +323,20 @@ func applyManifestFile(manifest string) error {
 	setFCGNodeSensorMaxUnavailable(raw)
 	setFCGBuildStage(raw)
 
-	falconClientID, falconClientSecret := getCredentials()
-	if fcgSpec(raw) != nil {
-		// A FalconClusterGuard, or a FalconDeployment that deploys one, reads credentials only from a falconSecret.
-		created, err := ensureFalconSecret()
-		if err != nil {
-			return err
-		}
-		if created {
-			falconSecret := nestedMap(raw["spec"].(map[string]any), "falconSecret")
-			falconSecret["enabled"] = true
-			falconSecret["namespace"] = falconSecretNamespace
-			falconSecret["secretName"] = falconSecretName
-		}
-	} else if falconClientID != "" && falconClientSecret != "" {
+	created, err := ensureFalconSecret()
+	if err != nil {
+		return err
+	}
+	if created {
 		spec, _ := raw["spec"].(map[string]any)
 		if spec == nil {
 			spec = map[string]any{}
 			raw["spec"] = spec
 		}
-		falconAPI, _ := spec["falcon_api"].(map[string]any)
-		if falconAPI == nil {
-			falconAPI = map[string]any{}
-			spec["falcon_api"] = falconAPI
-		}
-		falconAPI["client_id"] = falconClientID
-		falconAPI["client_secret"] = falconClientSecret
+		falconSecret := nestedMap(spec, "falconSecret")
+		falconSecret["enabled"] = true
+		falconSecret["namespace"] = falconSecretNamespace
+		falconSecret["secretName"] = falconSecretName
 	}
 
 	out, err := yaml.Marshal(raw)
