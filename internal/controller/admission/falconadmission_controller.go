@@ -29,6 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -40,7 +41,10 @@ type FalconAdmissionReconciler struct {
 	client.Client
 	Reader    client.Reader
 	Scheme    *runtime.Scheme
+	Recorder  events.EventRecorder
 	OpenShift bool
+
+	deprecations k8sutils.DeprecationWarner
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -123,6 +127,9 @@ func (r *FalconAdmissionReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		log.Error(err, "Failed to get FalconAdmission resource")
 		return ctrl.Result{}, err
 	}
+
+	// Must run before injectFalconSecretData, which overwrites these fields with the falconSecret values.
+	r.deprecations.Warn(r.Recorder, falconAdmission, k8sutils.InlineSecretFields(falconAdmission.Spec.FalconAPI, &falconAdmission.Spec.Falcon))
 
 	validate, err := k8sutils.CheckRunningPodLabels(r.Reader, ctx, falconAdmission.Spec.InstallNamespace, common.CRLabels("deployment", falconAdmission.Name, common.FalconAdmissionController))
 	if err != nil {

@@ -29,6 +29,7 @@ type FalconSensor struct {
 	Billing string `json:"billing,omitempty"`
 
 	// Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
+	// Deprecated: stored in plain text in the resource. Use falconSecret (falcon-provisioning-token) instead.
 	// +kubebuilder:validation:Pattern:="^[0-9a-fA-F]{8}$"
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Provisioning Token",order=2
 	PToken string `json:"provisioning_token,omitempty"`

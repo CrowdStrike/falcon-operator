@@ -25,10 +25,12 @@ type FalconAPI struct {
 	CloudRegion string `json:"cloud_region,omitempty"`
 
 	// Falcon OAuth2 API Client ID
+	// Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-id) instead.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Client ID",order=1,xDescriptors="urn:alm:descriptor:com.tectonic.ui:password"
 	ClientId string `json:"client_id,omitempty"`
 
 	// Falcon OAuth2 API Client Secret
+	// Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-secret) instead.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Client Secret",order=2,xDescriptors="urn:alm:descriptor:com.tectonic.ui:password"
 	ClientSecret string `json:"client_secret,omitempty"`
 

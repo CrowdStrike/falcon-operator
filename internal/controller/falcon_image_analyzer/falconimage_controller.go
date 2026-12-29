@@ -29,6 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -40,7 +41,10 @@ type FalconImageAnalyzerReconciler struct {
 	client.Client
 	Reader    client.Reader
 	Scheme    *runtime.Scheme
+	Recorder  events.EventRecorder
 	OpenShift bool
+
+	deprecations k8sutils.DeprecationWarner
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -108,6 +112,9 @@ func (r *FalconImageAnalyzerReconciler) Reconcile(ctx context.Context, req ctrl.
 		log.Error(err, "Failed to get FalconImageAnalyzer resource")
 		return ctrl.Result{}, err
 	}
+
+	// Must run before injectFalconSecretData, which overwrites these fields with the falconSecret values.
+	r.deprecations.Warn(r.Recorder, falconImageAnalyzer, k8sutils.InlineSecretFields(falconImageAnalyzer.Spec.FalconAPI, nil))
 
 	validate, err := k8sutils.CheckRunningPodLabels(r.Reader, ctx, falconImageAnalyzer.Spec.InstallNamespace, common.CRLabels("deployment", falconImageAnalyzer.Name, common.FalconImageAnalyzer))
 	if err != nil {

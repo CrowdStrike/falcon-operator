@@ -59,8 +59,8 @@ spec:
 #### Falcon API Settings
 | Spec                     | Description                                                                                                                                                                                                                    |
 |:-------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| falcon_api.client_id     | (optional) CrowdStrike API Client ID                                                                                                                                                                                           |
-| falcon_api.client_secret | (optional) CrowdStrike API Client Secret                                                                                                                                                                                       |
+| falcon_api.client_id     | (optional) CrowdStrike API Client ID. Deprecated: stored in plain text; use [`falconSecret`](#falcon-secret-settings). |
+| falcon_api.client_secret | (optional) CrowdStrike API Client Secret. Deprecated: stored in plain text; use [`falconSecret`](#falcon-secret-settings). |
 | falcon_api.cloud_region  | (optional CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, us-3, eu-1, us-gov-1, us-gov-2);<br> Falcon API credentials or [Falcon Secret with credentials](#falcon-secret-settings) are required if `cloud_region: autodiscover`;<br> `autodiscover` cannot be used for us-gov-1 or us-gov-2 |
 | falcon_api.cid           | (optional) CrowdStrike Falcon CID API override; Required for us-gov-2                                                                                                                                                                                 |
 
@@ -98,7 +98,7 @@ spec:
 | falcon.aph                | (optional) Configure the host Falcon Sensor should leverage for proxying                                                                                                                           |
 | falcon.app                | (optional) Configure the port Falcon Sensor should leverage for proxying                                                                                                                           |
 | falcon.billing            | (optional) Configure Pay-as-You-Go (metered) billing rather than default billing                                                                                                                   |
-| falcon.provisioning_token | (optional) Configure a Provisioning Token for CIDs with restricted AID provisioning enabled                                                                                                        |
+| falcon.provisioning_token | (optional) Configure a Provisioning Token for CIDs with restricted AID provisioning enabled. Deprecated: stored in plain text; use [`falconSecret`](#falcon-secret-settings). |
 | falcon.tags               | (optional) Configure Falcon Sensor Grouping Tags; comma-delimited                                                                                                                                  |
 | falcon.trace              | (optional) Configure Falcon Sensor Trace Logging Level (none, err, warn, info, debug)                                                                                                              |
 
@@ -145,7 +145,7 @@ following guide explains the different options for enabling AITap for your AI wo
 | `injector.aitap.namespaces`              | A list of namespaces where AITap should be enabled.                                                                                                         | None                                  |
 | `injector.aitap.allNamespaces`           | Enable AITap in all namespaces. Reserved system namespaces are automatically excluded.                                                                      | `false`                               |
 | `injector.aitap.aidrCollectorBaseApiUrl` | AI-DR Collector Base API URL for the Application Collector                                                                                                  | None       (Required to enable AITap) |
-| `injector.aitap.aidrCollectorApiToken`   | AI-DR Collector API token for the Application Collector                                                                                                     | None                                  |
+| `injector.aitap.aidrCollectorApiToken`   | AI-DR Collector API token for the Application Collector. Deprecated: stored in plain text; use `useExistingSecret` with `aidrSecretName`.                                                                                                     | None                                  |
 | `injector.aitap.aidrSecretName`          | Custom AI-DR Kubernetes secret name                                                                                                                         | `falcon-aitap-aidr-secret`            |
 | `injector.aitap.useExistingSecret`       | Use an existing AI-DR secret. When true, Operator does NOT create the AI-DR secret. When false (default), Operator propagates secrets to target namespaces. | `false`                               |
 

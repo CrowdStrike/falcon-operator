@@ -16,6 +16,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -303,6 +305,93 @@ var _ = Describe("FalconImageAnalyzer controller", func() {
 			By("Cleaning up the test specific resources")
 			err = k8sClient.Delete(ctx, testSecret)
 			Expect(err).To(Not(HaveOccurred()))
+		})
+
+		Context("with a deprecation event recorder", func() {
+			const clientSecret = "inline-client-secret-value"
+
+			var reconciler *FalconImageAnalyzerReconciler
+			var recorder *events.FakeRecorder
+
+			reconcileAnalyzer := func(times int) {
+				for range times {
+					_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: imageAnalyzerNamespacedName})
+					Expect(err).To(Not(HaveOccurred()))
+				}
+			}
+
+			newAnalyzer := func(api *falconv1alpha1.FalconAPI) *falconv1alpha1.FalconImageAnalyzer {
+				return &falconv1alpha1.FalconImageAnalyzer{
+					ObjectMeta: metav1.ObjectMeta{Name: ImageAnalyzerName, Namespace: testNamespace.Name},
+					Spec: falconv1alpha1.FalconImageAnalyzerSpec{
+						InstallNamespace: testNamespace.Name,
+						FalconAPI:        api,
+						Image:            imageAnalyzerImage,
+						Registry:         falconv1alpha1.RegistrySpec{Type: "crowdstrike"},
+					},
+				}
+			}
+
+			BeforeEach(func() {
+				recorder = events.NewFakeRecorder(10)
+				reconciler = &FalconImageAnalyzerReconciler{Client: k8sClient, Reader: k8sReader, Scheme: k8sClient.Scheme(), Recorder: recorder}
+			})
+
+			It("warns once about the inline credentials without leaking their values", func() {
+				analyzer := newAnalyzer(&falconv1alpha1.FalconAPI{CID: &falconCID, CloudRegion: "autodiscover", ClientId: "inline-client-id", ClientSecret: clientSecret})
+				Expect(k8sClient.Create(ctx, analyzer)).To(Succeed())
+
+				reconcileAnalyzer(2)
+
+				Expect(recorder.Events).To(HaveLen(1))
+				event := <-recorder.Events
+				Expect(event).To(ContainSubstring("Warning DeprecatedInlineSecret"))
+				Expect(event).To(ContainSubstring("spec.falcon_api.client_id"))
+				Expect(event).To(ContainSubstring("spec.falcon_api.client_secret"))
+				Expect(event).To(ContainSubstring("falconSecret"))
+				Expect(event).NotTo(ContainSubstring(clientSecret))
+			})
+
+			It("does not warn when the credentials come from falconSecret", func() {
+				const secretName = "falcon-credentials"
+				Expect(k8sClient.Create(ctx, &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: testNamespace.Name},
+					Type:       corev1.SecretTypeOpaque,
+					StringData: map[string]string{
+						"falcon-client-id":     "secret-client-id",
+						"falcon-client-secret": clientSecret,
+						"falcon-cid":           falconCID,
+					},
+				})).To(Succeed())
+				analyzer := newAnalyzer(&falconv1alpha1.FalconAPI{CID: &falconCID, CloudRegion: "autodiscover"})
+				analyzer.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: testNamespace.Name, SecretName: secretName}
+				Expect(k8sClient.Create(ctx, analyzer)).To(Succeed())
+
+				reconcileAnalyzer(2)
+
+				By("Checking the Secret values were injected, so the warning had the chance to fire on them")
+				sensitive := &corev1.Secret{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: ImageAnalyzerName + "-config-secret", Namespace: testNamespace.Name}, sensitive)).To(Succeed())
+				Expect(string(sensitive.Data["AGENT_CLIENT_SECRET"])).To(Equal(clientSecret))
+				Expect(recorder.Events).To(BeEmpty())
+			})
+
+			It("does not warn when the FalconImageAnalyzer is owned by a FalconDeployment", func() {
+				analyzer := newAnalyzer(&falconv1alpha1.FalconAPI{CID: &falconCID, CloudRegion: "autodiscover", ClientId: "inline-client-id", ClientSecret: clientSecret})
+				analyzer.OwnerReferences = []metav1.OwnerReference{{
+					APIVersion:         falconv1alpha1.GroupVersion.String(),
+					Kind:               "FalconDeployment",
+					Name:               "deployment",
+					UID:                "5b0b6b43-0b0f-4f4e-9d2c-2f3d4b6f6a11",
+					Controller:         ptr.To(true),
+					BlockOwnerDeletion: ptr.To(true),
+				}}
+				Expect(k8sClient.Create(ctx, analyzer)).To(Succeed())
+
+				reconcileAnalyzer(2)
+
+				Expect(recorder.Events).To(BeEmpty())
+			})
 		})
 
 		// Testing reconcileServiceAccount return value
