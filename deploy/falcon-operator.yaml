@@ -771,9 +771,9 @@ spec:
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                     type: string
                   provisioning_token:
-                    description: Installation token that prevents unauthorized hosts
-                      from being accidentally or maliciously added to your customer
-                      ID (CID).
+                    description: |-
+                      Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
+                      Will be deprecated in the next release; use falconSecret (falcon-provisioning-token) instead.
                     pattern: ^[0-9a-fA-F]{8}$
                     type: string
                   tags:
@@ -808,10 +808,14 @@ spec:
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                     type: string
                   client_id:
-                    description: Falcon OAuth2 API Client ID
+                    description: |-
+                      Falcon OAuth2 API Client ID
+                      Will be deprecated in the next release; use falconSecret (falcon-client-id) instead.
                     type: string
                   client_secret:
-                    description: Falcon OAuth2 API Client Secret
+                    description: |-
+                      Falcon OAuth2 API Client Secret
+                      Will be deprecated in the next release; use falconSecret (falcon-client-secret) instead.
                     type: string
                   cloud_region:
                     default: autodiscover
@@ -1199,12 +1203,6 @@ spec:
                         enum:
                         - default
                         - metered
-                        type: string
-                      provisioning_token:
-                        description: |-
-                          Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-                          Not replaced by the FalconSecret, which only sets the top-level provisioning token.
-                        pattern: ^[0-9a-fA-F]{8}$
                         type: string
                       tags:
                         description: |-
@@ -1860,12 +1858,6 @@ spec:
                     description: Falcon Customer ID (CID)
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                     type: string
-                  provisioning_token:
-                    description: Installation token that prevents unauthorized hosts
-                      from being accidentally or maliciously added to your customer
-                      ID (CID).
-                    pattern: ^[0-9a-fA-F]{8}$
-                    type: string
                   tags:
                     description: 'Sensor grouping tags are optional, user-defined
                       identifiers that can used to group and filter hosts. Allowed
@@ -1887,8 +1879,9 @@ spec:
               falcon_api:
                 description: |-
                   FalconAPI configures connection from your local Falcon operator to CrowdStrike Falcon platform.
+                  The API client ID and secret are provided only through falconSecret.
 
-                  When configured, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
+                  When falconSecret is enabled, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
 
                   If using the API is not desired, the sensor can be manually configured by setting the Image field.
                 properties:
@@ -1896,12 +1889,6 @@ spec:
                     description: Falcon Customer ID (CID) Override (optional, default
                       is derived from the API Key pair)
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
-                    type: string
-                  client_id:
-                    description: Falcon OAuth2 API Client ID
-                    type: string
-                  client_secret:
-                    description: Falcon OAuth2 API Client Secret
                     type: string
                   cloud_region:
                     default: autodiscover
@@ -1927,8 +1914,10 @@ spec:
                 default:
                   enabled: false
                 description: |-
-                  FalconSecret config is used to inject k8s secrets with sensitive data for the FalconAPI.
-                  The following Falcon values are supported by k8s secret injection:
+                  FalconSecret names an existing k8s secret that is the ONLY way to provide the Falcon API client ID and secret
+                  and the provisioning token to FalconClusterGuard; none of them can be set in this resource.
+                  It is required unless registry.type is private and imageAnalyzer is not enabled.
+                  The following keys are read from the secret:
                     falcon-client-id
                     falcon-client-secret
                     falcon-cid
@@ -2551,12 +2540,6 @@ spec:
                         - default
                         - metered
                         type: string
-                      provisioning_token:
-                        description: |-
-                          Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-                          Not replaced by the FalconSecret, which only sets the top-level provisioning token.
-                        pattern: ^[0-9a-fA-F]{8}$
-                        type: string
                       tags:
                         description: |-
                           Sensor grouping tags are optional, user-defined identifiers that can used to group and filter hosts. Allowed characters: all alphanumerics, '/', '-', and '_'.
@@ -3118,6 +3101,20 @@ spec:
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: 'falconSecret.enabled must be true when registry.type is crowdstrike
+            (the default) or imageAnalyzer.enabled is true: FalconClusterGuard reads
+            the Falcon API credentials only from falconSecret'
+          rule: (has(self.spec.registry) && has(self.spec.registry.type) && self.spec.registry.type
+            == 'private' && !(has(self.spec.imageAnalyzer) && has(self.spec.imageAnalyzer.enabled)
+            && self.spec.imageAnalyzer.enabled)) || (has(self.spec.falconSecret) &&
+            self.spec.falconSecret.enabled)
+        - message: falconSecret.namespace and falconSecret.secretName are required
+            when falconSecret.enabled is true
+          rule: '!has(self.spec.falconSecret) || !self.spec.falconSecret.enabled ||
+            (has(self.spec.falconSecret.__namespace__) && self.spec.falconSecret.__namespace__
+            != '''' && has(self.spec.falconSecret.secretName) && self.spec.falconSecret.secretName
+            != '''')'
     served: true
     storage: true
     subresources:
@@ -3225,9 +3222,9 @@ spec:
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                     type: string
                   provisioning_token:
-                    description: Installation token that prevents unauthorized hosts
-                      from being accidentally or maliciously added to your customer
-                      ID (CID).
+                    description: |-
+                      Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
+                      Will be deprecated in the next release; use falconSecret (falcon-provisioning-token) instead.
                     pattern: ^[0-9a-fA-F]{8}$
                     type: string
                   tags:
@@ -3258,10 +3255,14 @@ spec:
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                     type: string
                   client_id:
-                    description: Falcon OAuth2 API Client ID
+                    description: |-
+                      Falcon OAuth2 API Client ID
+                      Will be deprecated in the next release; use falconSecret (falcon-client-id) instead.
                     type: string
                   client_secret:
-                    description: Falcon OAuth2 API Client Secret
+                    description: |-
+                      Falcon OAuth2 API Client Secret
+                      Will be deprecated in the next release; use falconSecret (falcon-client-secret) instead.
                     type: string
                   cloud_region:
                     default: autodiscover
@@ -3320,8 +3321,9 @@ spec:
                       functionality
                     properties:
                       aidrCollectorApiToken:
-                        description: AI-DR Collector API token for the Application
-                          Collector
+                        description: |-
+                          AI-DR Collector API token for the Application Collector
+                          Will be deprecated in the next release; use useExistingSecret with aidrSecretName instead.
                         type: string
                       aidrCollectorBaseApiUrl:
                         description: AI-DR Collector Base API URL for the Application
@@ -5849,10 +5851,14 @@ spec:
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                     type: string
                   client_id:
-                    description: Falcon OAuth2 API Client ID
+                    description: |-
+                      Falcon OAuth2 API Client ID
+                      Will be deprecated in the next release; use falconSecret (falcon-client-id) instead.
                     type: string
                   client_secret:
-                    description: Falcon OAuth2 API Client Secret
+                    description: |-
+                      Falcon OAuth2 API Client Secret
+                      Will be deprecated in the next release; use falconSecret (falcon-client-secret) instead.
                     type: string
                   cloud_region:
                     default: autodiscover
@@ -6582,9 +6588,9 @@ spec:
                         pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                         type: string
                       provisioning_token:
-                        description: Installation token that prevents unauthorized
-                          hosts from being accidentally or maliciously added to your
-                          customer ID (CID).
+                        description: |-
+                          Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
+                          Will be deprecated in the next release; use falconSecret (falcon-provisioning-token) instead.
                         pattern: ^[0-9a-fA-F]{8}$
                         type: string
                       tags:
@@ -6619,10 +6625,14 @@ spec:
                         pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                         type: string
                       client_id:
-                        description: Falcon OAuth2 API Client ID
+                        description: |-
+                          Falcon OAuth2 API Client ID
+                          Will be deprecated in the next release; use falconSecret (falcon-client-id) instead.
                         type: string
                       client_secret:
-                        description: Falcon OAuth2 API Client Secret
+                        description: |-
+                          Falcon OAuth2 API Client Secret
+                          Will be deprecated in the next release; use falconSecret (falcon-client-secret) instead.
                         type: string
                       cloud_region:
                         default: autodiscover
@@ -6871,12 +6881,6 @@ spec:
                             enum:
                             - default
                             - metered
-                            type: string
-                          provisioning_token:
-                            description: |-
-                              Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-                              Not replaced by the FalconSecret, which only sets the top-level provisioning token.
-                            pattern: ^[0-9a-fA-F]{8}$
                             type: string
                           tags:
                             description: |-
@@ -7532,12 +7536,6 @@ spec:
                         description: Falcon Customer ID (CID)
                         pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                         type: string
-                      provisioning_token:
-                        description: Installation token that prevents unauthorized
-                          hosts from being accidentally or maliciously added to your
-                          customer ID (CID).
-                        pattern: ^[0-9a-fA-F]{8}$
-                        type: string
                       tags:
                         description: 'Sensor grouping tags are optional, user-defined
                           identifiers that can used to group and filter hosts. Allowed
@@ -7559,8 +7557,9 @@ spec:
                   falcon_api:
                     description: |-
                       FalconAPI configures connection from your local Falcon operator to CrowdStrike Falcon platform.
+                      The API client ID and secret are provided only through falconSecret.
 
-                      When configured, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
+                      When falconSecret is enabled, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
 
                       If using the API is not desired, the sensor can be manually configured by setting the Image field.
                     properties:
@@ -7568,12 +7567,6 @@ spec:
                         description: Falcon Customer ID (CID) Override (optional,
                           default is derived from the API Key pair)
                         pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
-                        type: string
-                      client_id:
-                        description: Falcon OAuth2 API Client ID
-                        type: string
-                      client_secret:
-                        description: Falcon OAuth2 API Client Secret
                         type: string
                       cloud_region:
                         default: autodiscover
@@ -7599,8 +7592,10 @@ spec:
                     default:
                       enabled: false
                     description: |-
-                      FalconSecret config is used to inject k8s secrets with sensitive data for the FalconAPI.
-                      The following Falcon values are supported by k8s secret injection:
+                      FalconSecret names an existing k8s secret that is the ONLY way to provide the Falcon API client ID and secret
+                      and the provisioning token to FalconClusterGuard; none of them can be set in this resource.
+                      It is required unless registry.type is private and imageAnalyzer is not enabled.
+                      The following keys are read from the secret:
                         falcon-client-id
                         falcon-client-secret
                         falcon-cid
@@ -8227,12 +8222,6 @@ spec:
                             - default
                             - metered
                             type: string
-                          provisioning_token:
-                            description: |-
-                              Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-                              Not replaced by the FalconSecret, which only sets the top-level provisioning token.
-                            pattern: ^[0-9a-fA-F]{8}$
-                            type: string
                           tags:
                             description: |-
                               Sensor grouping tags are optional, user-defined identifiers that can used to group and filter hosts. Allowed characters: all alphanumerics, '/', '-', and '_'.
@@ -8784,9 +8773,9 @@ spec:
                         pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                         type: string
                       provisioning_token:
-                        description: Installation token that prevents unauthorized
-                          hosts from being accidentally or maliciously added to your
-                          customer ID (CID).
+                        description: |-
+                          Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
+                          Will be deprecated in the next release; use falconSecret (falcon-provisioning-token) instead.
                         pattern: ^[0-9a-fA-F]{8}$
                         type: string
                       tags:
@@ -8817,10 +8806,14 @@ spec:
                         pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                         type: string
                       client_id:
-                        description: Falcon OAuth2 API Client ID
+                        description: |-
+                          Falcon OAuth2 API Client ID
+                          Will be deprecated in the next release; use falconSecret (falcon-client-id) instead.
                         type: string
                       client_secret:
-                        description: Falcon OAuth2 API Client Secret
+                        description: |-
+                          Falcon OAuth2 API Client Secret
+                          Will be deprecated in the next release; use falconSecret (falcon-client-secret) instead.
                         type: string
                       cloud_region:
                         default: autodiscover
@@ -8879,8 +8872,9 @@ spec:
                           functionality
                         properties:
                           aidrCollectorApiToken:
-                            description: AI-DR Collector API token for the Application
-                              Collector
+                            description: |-
+                              AI-DR Collector API token for the Application Collector
+                              Will be deprecated in the next release; use useExistingSecret with aidrSecretName instead.
                             type: string
                           aidrCollectorBaseApiUrl:
                             description: AI-DR Collector Base API URL for the Application
@@ -11259,10 +11253,14 @@ spec:
                         pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                         type: string
                       client_id:
-                        description: Falcon OAuth2 API Client ID
+                        description: |-
+                          Falcon OAuth2 API Client ID
+                          Will be deprecated in the next release; use falconSecret (falcon-client-id) instead.
                         type: string
                       client_secret:
-                        description: Falcon OAuth2 API Client Secret
+                        description: |-
+                          Falcon OAuth2 API Client Secret
+                          Will be deprecated in the next release; use falconSecret (falcon-client-secret) instead.
                         type: string
                       cloud_region:
                         default: autodiscover
@@ -11904,9 +11902,9 @@ spec:
                         - us-gov-2
                         type: string
                       provisioning_token:
-                        description: Installation token that prevents unauthorized
-                          hosts from being accidentally or maliciously added to your
-                          customer ID (CID).
+                        description: |-
+                          Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
+                          Will be deprecated in the next release; use falconSecret (falcon-provisioning-token) instead.
                         pattern: ^[0-9a-fA-F]{8}$
                         type: string
                       tags:
@@ -11941,10 +11939,14 @@ spec:
                         pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                         type: string
                       client_id:
-                        description: Falcon OAuth2 API Client ID
+                        description: |-
+                          Falcon OAuth2 API Client ID
+                          Will be deprecated in the next release; use falconSecret (falcon-client-id) instead.
                         type: string
                       client_secret:
-                        description: Falcon OAuth2 API Client Secret
+                        description: |-
+                          Falcon OAuth2 API Client Secret
+                          Will be deprecated in the next release; use falconSecret (falcon-client-secret) instead.
                         type: string
                       cloud_region:
                         default: autodiscover
@@ -12567,6 +12569,17 @@ spec:
                 ((has(self.deployNodeSensor) && !self.deployNodeSensor) && (has(self.deployAdmissionController)
                 && !self.deployAdmissionController) && (has(self.deployImageAnalyzer)
                 && !self.deployImageAnalyzer))'
+            - message: 'deployClusterGuard requires falconSecret.enabled (or falconClusterGuard.falconSecret.enabled)
+                to be true unless falconClusterGuard.registry.type is private and
+                the image analyzer is disabled: FalconClusterGuard only reads the
+                Falcon API credentials from falconSecret, not from falcon_api'
+              rule: '!(has(self.deployClusterGuard) && self.deployClusterGuard) ||
+                (has(self.falconSecret) && self.falconSecret.enabled) || (has(self.falconClusterGuard)
+                && has(self.falconClusterGuard.falconSecret) && self.falconClusterGuard.falconSecret.enabled)
+                || (has(self.falconClusterGuard) && has(self.falconClusterGuard.registry)
+                && has(self.falconClusterGuard.registry.type) && self.falconClusterGuard.registry.type
+                == ''private'' && !(has(self.falconClusterGuard.imageAnalyzer) &&
+                has(self.falconClusterGuard.imageAnalyzer.enabled) && self.falconClusterGuard.imageAnalyzer.enabled))'
           status:
             description: FalconDeploymentStatus defines the observed state of FalconDeployment
             properties:
@@ -12703,10 +12716,14 @@ spec:
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                     type: string
                   client_id:
-                    description: Falcon OAuth2 API Client ID
+                    description: |-
+                      Falcon OAuth2 API Client ID
+                      Will be deprecated in the next release; use falconSecret (falcon-client-id) instead.
                     type: string
                   client_secret:
-                    description: Falcon OAuth2 API Client Secret
+                    description: |-
+                      Falcon OAuth2 API Client Secret
+                      Will be deprecated in the next release; use falconSecret (falcon-client-secret) instead.
                     type: string
                   cloud_region:
                     default: autodiscover
@@ -13464,9 +13481,9 @@ spec:
                     - us-gov-2
                     type: string
                   provisioning_token:
-                    description: Installation token that prevents unauthorized hosts
-                      from being accidentally or maliciously added to your customer
-                      ID (CID).
+                    description: |-
+                      Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
+                      Will be deprecated in the next release; use falconSecret (falcon-provisioning-token) instead.
                     pattern: ^[0-9a-fA-F]{8}$
                     type: string
                   tags:
@@ -13501,10 +13518,14 @@ spec:
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                     type: string
                   client_id:
-                    description: Falcon OAuth2 API Client ID
+                    description: |-
+                      Falcon OAuth2 API Client ID
+                      Will be deprecated in the next release; use falconSecret (falcon-client-id) instead.
                     type: string
                   client_secret:
-                    description: Falcon OAuth2 API Client Secret
+                    description: |-
+                      Falcon OAuth2 API Client Secret
+                      Will be deprecated in the next release; use falconSecret (falcon-client-secret) instead.
                     type: string
                   cloud_region:
                     default: autodiscover
@@ -14796,6 +14817,13 @@ rules:
   - list
   - watch
 - apiGroups:
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
   - falcon.crowdstrike.com
   resources:
   - falconadmissions
@@ -15049,7 +15077,6 @@ spec:
         - name: OPERATOR_MANIFEST
           value: 1.13.0
         image: quay.io/crowdstrike/falcon-operator:0.0.1-falcon-clusterguard
-        imagePullPolicy: Always
         livenessProbe:
           httpGet:
             path: /healthz
