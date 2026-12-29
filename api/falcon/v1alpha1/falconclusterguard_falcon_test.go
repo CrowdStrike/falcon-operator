@@ -32,15 +32,16 @@ func TestFalconClusterGuardFalconOverrides_ApplyTo(t *testing.T) {
 			want:      base,
 		},
 		{
-			name: "every field can be overridden except cid",
+			// The provisioning token comes from the FalconSecret, so an override can never replace it.
+			name: "every field can be overridden except cid and the provisioning token",
 			base: base,
 			overrides: FalconClusterGuardFalconOverrides{
 				APD: ptr.To(true), APH: "other.example.com", APP: ptr.To(3128), Billing: "metered",
-				PToken: "ffff0000", Tags: []string{"a", "b"}, Trace: "warn",
+				Tags: []string{"a", "b"}, Trace: "warn",
 			},
 			want: FalconSensor{
 				CID: base.CID, APD: ptr.To(true), APH: "other.example.com", APP: ptr.To(3128), Billing: "metered",
-				PToken: "ffff0000", Tags: []string{"a", "b"}, Trace: "warn",
+				PToken: "abcd1234", Tags: []string{"a", "b"}, Trace: "warn",
 			},
 		},
 		{

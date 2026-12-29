@@ -5,6 +5,7 @@ Each test covers a distinct field mapping or behavioral concern so that a
 regression in any single mapping produces a focused, easy-to-diagnose failure.
 """
 
+import io
 import sys
 import os
 import pytest
@@ -18,6 +19,9 @@ from migrate_to_clusterguard import (
     load_files, assemble, apply_overrides, main, _peek_ac_iar_defaults, _peek_components,
     print_migration_preview,
 )
+
+SECRET_NAME_DEFAULT = "falcon-secret"
+SECRET_NAMESPACE_DEFAULT = "falcon-secrets"
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -46,6 +50,20 @@ def run(spec_yaml: str = "") -> tuple[CommentedMap, list]:
     warnings = []
     migrate(doc, warnings)
     return doc["spec"], warnings
+
+
+def run_secrets(spec_yaml: str = "") -> tuple[CommentedMap, list, list]:
+    """Like run(), also returning the Secret manifests the migration generated."""
+    doc = make_deployment(spec_yaml)
+    warnings, secrets = [], []
+    migrate(doc, warnings, secrets)
+    return doc["spec"], warnings, secrets
+
+
+def secret_data(secrets: list) -> dict:
+    """The stringData of the one generated Secret."""
+    assert len(secrets) == 1, f"expected one generated Secret, got {len(secrets)}"
+    return dict(secrets[0]["stringData"])
 
 
 # ── deploy flags ──────────────────────────────────────────────────────────────
@@ -171,14 +189,14 @@ def test_deployed_sub_spec_falcon_secret_overrides_defaulted_top_level():
 def test_deployed_sub_spec_falcon_api_overrides_top_level_key_by_key():
     spec, _ = run("""\
   falcon_api:
-    client_id: from-fd
+    cid: FD-CID
     cloud_region: us-2
   deployNodeSensor: true
   falconNodeSensor:
     falcon_api:
-      client_id: from-node
+      cid: NODE-CID
 """)
-    assert spec["falcon_api"] == {"client_id": "from-node", "cloud_region": "us-2"}
+    assert spec["falcon_api"] == {"cid": "NODE-CID", "cloud_region": "us-2"}
     assert "falcon_api" not in spec["falconClusterGuard"]
 
 
@@ -214,7 +232,7 @@ def test_admission_falcon_secret_not_blocked_by_defaulted_node_sensor_secret():
 
 
 def test_conflicting_credentials_keep_first_component_without_leaking_values():
-    spec, warnings = run("""\
+    spec, warnings, secrets = run_secrets("""\
   deployNodeSensor: true
   falconNodeSensor:
     falcon_api:
@@ -226,7 +244,7 @@ def test_conflicting_credentials_keep_first_component_without_leaking_values():
       client_id: shared-id
       client_secret: admission-secret-value
 """)
-    assert spec["falcon_api"]["client_secret"] == "node-secret-value"
+    assert secret_data(secrets)["falcon-client-secret"] == "node-secret-value"
     assert any("falconAdmission.falcon_api.client_secret was not copied" in w for w in warnings)
     assert not any("secret-value" in w for w in warnings)
 
@@ -305,14 +323,13 @@ def test_admission_falcon_overrides_only_differing_keys():
   deployAdmissionController: true
   falconAdmission:
     falcon:
-      provisioning_token: abcd1234
       trace: none
       tags: [shared]
       billing: metered
 """)
     fcg = spec["falconClusterGuard"]
     assert fcg["falcon"] == {"trace": "debug", "tags": ["shared"], "billing": "metered"}
-    assert fcg["controller"]["falcon"] == {"provisioning_token": "abcd1234", "trace": "none"}
+    assert fcg["controller"]["falcon"] == {"trace": "none"}
     assert not any("falcon." in w for w in warnings)
 
 
@@ -375,9 +392,10 @@ def test_assemble_crd_secret_not_blocked_by_defaulted_fd_secret():
 def test_assemble_fd_top_level_credentials_win_over_crd_key_by_key():
     fd_doc = make_deployment("  falcon_api:\n    client_id: from-fd\n  deployNodeSensor: false")
     crs = {"FalconNodeSensor": load("falcon_api:\n  client_id: from-cr\n  client_secret: cr-secret-value")}
-    warnings = []
-    result = assemble(fd_doc, crs, "falcon", warnings)
-    assert result["spec"]["falcon_api"] == {"client_id": "from-fd", "client_secret": "cr-secret-value"}
+    warnings, secrets = [], []
+    result = assemble(fd_doc, crs, "falcon", warnings, secrets)
+    assert secret_data(secrets) == {"falcon-client-id": "from-fd", "falcon-client-secret": "cr-secret-value"}
+    assert "falcon_api" not in result["spec"]
     assert any("FalconNodeSensor.falcon_api.client_id was not copied" in w for w in warnings)
 
 
@@ -420,16 +438,19 @@ def test_node_sensor_install_namespace_promoted():
     assert spec["falconClusterGuard"]["installNamespace"] == "falcon-system"
 
 
-def test_node_sensor_falcon_api_moved_to_fd_top_level():
-    """The FalconDeployment controller passes its own falcon_api to FCG, so it must not be under falconClusterGuard."""
-    spec, _ = run("""\
+def test_node_sensor_falcon_api_credentials_moved_to_secret():
+    """The FalconDeployment controller passes its own falcon_api and falconSecret to FCG, so credentials must not be
+    under falconClusterGuard, and FalconClusterGuard has no field for them."""
+    spec, _, secrets = run_secrets("""\
   deployNodeSensor: true
   falconNodeSensor:
     falcon_api:
       client_id: abc
       client_secret: xyz
+      cloud_region: us-2
 """)
-    assert spec["falcon_api"]["client_id"] == "abc"
+    assert secret_data(secrets) == {"falcon-client-id": "abc", "falcon-client-secret": "xyz"}
+    assert spec["falcon_api"] == {"cloud_region": "us-2"}
     assert "falcon_api" not in spec["falconClusterGuard"]
 
 
@@ -813,14 +834,15 @@ def test_admission_install_namespace_promoted():
     assert spec["falconClusterGuard"]["installNamespace"] == "falcon-kac"
 
 
-def test_admission_falcon_api_moved_to_fd_top_level():
-    spec, _ = run("""\
+def test_admission_falcon_api_credentials_moved_to_secret():
+    spec, _, secrets = run_secrets("""\
   deployAdmissionController: true
   falconAdmission:
     falcon_api:
       client_id: def
 """)
-    assert spec["falcon_api"]["client_id"] == "def"
+    assert secret_data(secrets) == {"falcon-client-id": "def"}
+    assert "client_id" not in spec.get("falcon_api", {})
     assert "falcon_api" not in spec["falconClusterGuard"]
 
 
@@ -1448,7 +1470,7 @@ def test_node_sensor_wins_install_namespace_conflict():
 
 
 def test_node_sensor_wins_falcon_api_conflict():
-    spec, warnings = run("""\
+    spec, warnings, secrets = run_secrets("""\
   deployNodeSensor: true
   falconNodeSensor:
     falcon_api:
@@ -1458,7 +1480,7 @@ def test_node_sensor_wins_falcon_api_conflict():
     falcon_api:
       client_id: from-admission
 """)
-    assert spec["falcon_api"]["client_id"] == "from-node"
+    assert secret_data(secrets)["falcon-client-id"] == "from-node"
     assert "falcon_api" not in spec["falconClusterGuard"]
     assert any("falconAdmission.falcon_api.client_id was not copied" in w for w in warnings)
 
@@ -1641,8 +1663,9 @@ def test_assemble_fd_shared_field_wins_over_crd():
     fd_doc = _make_fd_doc("  falcon_api:\n    client_id: from-fd")
     crs = {"FalconNodeSensor": _make_cr_spec("falcon_api:\n  client_id: from-standalone\ninstallNamespace: ns")}
     warnings = []
-    result = assemble(fd_doc, crs, "falcon", warnings)
-    assert result["spec"]["falcon_api"]["client_id"] == "from-fd"
+    secrets = []
+    result = assemble(fd_doc, crs, "falcon", warnings, secrets)
+    assert secret_data(secrets)["falcon-client-id"] == "from-fd"
     assert "falcon_api" not in result["spec"]["falconClusterGuard"]
 
 
@@ -1838,18 +1861,18 @@ def test_image_analyzer_install_namespace_promoted():
 
 
 def test_image_analyzer_falcon_api_moved_to_fd_top_level():
-    spec, _ = _run_with_iar(
+    spec, _, secrets = run_secrets(
         "  deployImageAnalyzer: true\n"
         "  falconImageAnalyzer:\n"
         "    falcon_api:\n"
         "      client_id: iar-client\n"
     )
-    assert spec["falcon_api"]["client_id"] == "iar-client"
+    assert secret_data(secrets) == {"falcon-client-id": "iar-client"}
     assert "falcon_api" not in spec["falconClusterGuard"]
 
 
 def test_image_analyzer_falcon_api_does_not_overwrite_node_sensor():
-    spec, _ = _run_with_iar(
+    _, _, secrets = run_secrets(
         "  deployNodeSensor: true\n"
         "  falconNodeSensor:\n"
         "    falcon_api:\n"
@@ -1859,7 +1882,7 @@ def test_image_analyzer_falcon_api_does_not_overwrite_node_sensor():
         "    falcon_api:\n"
         "      client_id: iar-client\n"
     )
-    assert spec["falcon_api"]["client_id"] == "node-client"
+    assert secret_data(secrets) == {"falcon-client-id": "node-client"}
 
 
 def test_image_analyzer_image_skipped_with_warning():
@@ -2340,14 +2363,15 @@ def test_e2e_scenario1_crds_only():
             "admissionConfig:\n  failurePolicy: Ignore\n  servicePort: 8443"
         ),
     }
-    warnings = []
-    result = assemble(None, crs, "falcon", warnings)
+    warnings, secrets = [], []
+    result = assemble(None, crs, "falcon", warnings, secrets)
     fcg = result["spec"]["falconClusterGuard"]
     assert result["spec"]["deployClusterGuard"] is True
     assert result["spec"]["deployNodeSensor"] is False
     assert result["spec"]["deployAdmissionController"] is False
     assert fcg["installNamespace"] == "falcon-system"
-    assert result["spec"]["falcon_api"]["client_id"] == "abc"
+    assert secret_data(secrets) == {"falcon-client-id": "abc"}
+    assert result["spec"]["falconSecret"]["enabled"] is True
     assert "falcon_api" not in fcg
     assert "backend" not in fcg["nodeSensor"]
     assert fcg["controller"]["failurePolicy"] == "Ignore"
@@ -2370,11 +2394,11 @@ def test_e2e_scenario2_fd_only():
         "    admissionConfig:\n"
         "      failurePolicy: Ignore\n"
     )
-    warnings = []
-    result = assemble(fd_doc, {}, "falcon", warnings)
+    warnings, secrets = [], []
+    result = assemble(fd_doc, {}, "falcon", warnings, secrets)
     fcg = result["spec"]["falconClusterGuard"]
     assert result["spec"]["deployClusterGuard"] is True
-    assert result["spec"]["falcon_api"]["client_id"] == "from-fd"
+    assert secret_data(secrets) == {"falcon-client-id": "from-fd"}
     assert "falcon_api" not in fcg
     assert fcg["installNamespace"] == "falcon-system"
     assert "backend" not in fcg["nodeSensor"]
@@ -2399,14 +2423,14 @@ def test_e2e_scenario3_fd_plus_crds_precedence():
         "FalconAdmission": _make_cr_spec("admissionConfig:\n  failurePolicy: Ignore"),
         "FalconContainer": _make_cr_spec("injector:\n  listenPort: 4433"),
     }
-    warnings = []
-    result = assemble(fd_doc, crs, "falcon", warnings)
+    warnings, secrets = [], []
+    result = assemble(fd_doc, crs, "falcon", warnings, secrets)
     spec = result["spec"]
     fcg = spec["falconClusterGuard"]
 
     assert fcg["installNamespace"] == "from-fd"
     assert "backend" not in fcg["nodeSensor"]
-    assert spec["falcon_api"]["client_id"] == "fd-api-key"
+    assert secret_data(secrets) == {"falcon-client-id": "fd-api-key"}
     assert "falcon_api" not in fcg
     assert fcg["controller"]["failurePolicy"] == "Ignore"
     assert spec["falconContainerSensor"]["injector"]["listenPort"] == 4433
@@ -2484,3 +2508,415 @@ def test_e2e_scenario4_standalone_iar_cr():
     assert fcg["clusterName"] == "my-cluster"
     assert fcg["imageAnalyzer"]["sizeLimit"] == "30Gi"
     assert fcg["imageAnalyzer"]["debug"] is True
+
+
+# ── credentials move into a generated Secret ──────────────────────────────────
+# FalconClusterGuard has no fields for the API client ID and secret or the provisioning token: they only come from
+# falconSecret. The migration moves inline values into a separate Secret manifest.
+
+def test_inline_credentials_generate_secret_and_enable_falcon_secret():
+    spec, _, secrets = run_secrets("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    installNamespace: falcon-system
+    falcon_api:
+      client_id: abc
+      client_secret: xyz
+      cloud_region: us-1
+""")
+    secret = secrets[0]
+    assert secret["apiVersion"] == "v1" and secret["kind"] == "Secret"
+    assert secret["metadata"]["name"] == SECRET_NAME_DEFAULT
+    assert secret["metadata"]["namespace"] == SECRET_NAMESPACE_DEFAULT
+    assert dict(secret["stringData"]) == {"falcon-client-id": "abc", "falcon-client-secret": "xyz"}
+    assert spec["falconSecret"] == {"enabled": True, "namespace": SECRET_NAMESPACE_DEFAULT, "secretName": SECRET_NAME_DEFAULT}
+    assert spec["falcon_api"] == {"cloud_region": "us-1"}
+
+
+def test_secret_is_not_placed_in_the_install_namespace_the_legacy_cr_owns():
+    """The migration deletes the legacy CRs, and the namespace a CR created is garbage collected with it, so a Secret
+    in that namespace would be deleted before FalconClusterGuard reads it."""
+    spec, _, secrets = run_secrets("""\
+  falcon_api:
+    client_id: abc
+    client_secret: xyz
+  deployNodeSensor: true
+  falconNodeSensor:
+    installNamespace: custom-ns
+""")
+    assert spec["falconClusterGuard"]["installNamespace"] == "custom-ns"
+    assert secrets[0]["metadata"]["namespace"] == SECRET_NAMESPACE_DEFAULT
+    assert spec["falconSecret"]["namespace"] == SECRET_NAMESPACE_DEFAULT
+
+
+def test_generated_secret_has_no_credentials_left_in_the_manifest():
+    doc = make_deployment("""\
+  falcon_api:
+    client_id: leak-client-id
+    client_secret: leak-client-secret
+    cloud_region: us-1
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon:
+      cid: ABCD-1
+      provisioning_token: abcd1234
+""")
+    warnings, secrets = [], []
+    migrate(doc, warnings, secrets)
+    out = io.StringIO()
+    yaml.dump(doc, out)
+    dumped = out.getvalue()
+    for value in ("leak-client-id", "leak-client-secret", "abcd1234"):
+        assert value not in dumped, f"{value} was left in the FalconDeployment manifest"
+    for field in ("client_id:", "client_secret:", "provisioning_token:"):
+        assert field not in dumped
+    assert secret_data(secrets) == {
+        "falcon-client-id": "leak-client-id", "falcon-client-secret": "leak-client-secret",
+        "falcon-provisioning-token": "abcd1234",
+    }
+    assert not any(v in w for w in warnings for v in ("leak-client", "abcd1234"))
+
+
+def test_provisioning_token_moves_into_secret_not_fcg_falcon():
+    spec, _, secrets = run_secrets("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon:
+      cid: ABCD-1
+      provisioning_token: abcd1234
+      trace: debug
+""")
+    assert secret_data(secrets) == {"falcon-provisioning-token": "abcd1234"}
+    assert spec["falconClusterGuard"]["falcon"] == {"cid": "ABCD-1", "trace": "debug"}
+    assert spec["falconSecret"]["enabled"] is True
+
+
+def test_admission_provisioning_token_moves_into_secret_when_it_is_the_only_falcon_config():
+    spec, _, secrets = run_secrets("""\
+  deployNodeSensor: false
+  deployAdmissionController: true
+  falconAdmission:
+    falcon:
+      provisioning_token: abcd1234
+""")
+    assert secret_data(secrets) == {"falcon-provisioning-token": "abcd1234"}
+    assert "provisioning_token" not in spec["falconClusterGuard"].get("falcon", {})
+    assert "provisioning_token" not in spec["falconClusterGuard"].get("controller", {}).get("falcon", {})
+
+
+def test_admission_token_is_not_promoted_over_a_node_sensor_without_one():
+    """Promoting it would hand the node sensor a token it never had."""
+    spec, warnings, secrets = run_secrets("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    installNamespace: falcon-system
+  deployAdmissionController: true
+  falconAdmission:
+    falcon:
+      provisioning_token: abcd1234
+""")
+    assert secrets == []
+    assert "provisioning_token" not in spec["falconClusterGuard"].get("controller", {}).get("falcon", {})
+    assert any("falconAdmission.falcon.provisioning_token" in w and "one provisioning token" in w for w in warnings)
+    assert not any("abcd1234" in w for w in warnings)
+
+
+def test_component_token_differing_from_top_level_is_dropped_with_warning():
+    spec, warnings, secrets = run_secrets("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon:
+      provisioning_token: aaaa1111
+  deployAdmissionController: true
+  falconAdmission:
+    falcon:
+      provisioning_token: bbbb2222
+""")
+    assert secret_data(secrets) == {"falcon-provisioning-token": "aaaa1111"}
+    assert "provisioning_token" not in spec["falconClusterGuard"].get("controller", {}).get("falcon", {})
+    assert any("provisioning_token" in w and "falconSecret" in w and "one provisioning token" in w for w in warnings)
+    assert not any("aaaa1111" in w or "bbbb2222" in w for w in warnings)
+
+
+def test_matching_component_tokens_are_merged_without_warning():
+    _, warnings, secrets = run_secrets("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon:
+      provisioning_token: aaaa1111
+  deployAdmissionController: true
+  falconAdmission:
+    falcon:
+      provisioning_token: aaaa1111
+""")
+    assert secret_data(secrets) == {"falcon-provisioning-token": "aaaa1111"}
+    assert not any("provisioning_token" in w for w in warnings)
+
+
+def test_existing_falcon_secret_is_kept_and_nothing_secret_is_copied():
+    spec, warnings, secrets = run_secrets("""\
+  falconSecret:
+    enabled: true
+    namespace: my-secrets
+    secretName: my-creds
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon:
+      cid: ABCD-1
+""")
+    assert secrets == []
+    assert spec["falconSecret"] == {"enabled": True, "namespace": "my-secrets", "secretName": "my-creds"}
+    assert not any("Secret" in w for w in warnings)
+
+
+def test_existing_falcon_secret_with_inline_credentials_keeps_the_secret_and_drops_inline_values():
+    spec, warnings, secrets = run_secrets("""\
+  falconSecret:
+    enabled: true
+    namespace: my-secrets
+    secretName: my-creds
+  falcon_api:
+    client_id: inline-id
+    client_secret: inline-secret
+    cloud_region: eu-1
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon:
+      provisioning_token: abcd1234
+""")
+    assert secrets == []
+    assert spec["falconSecret"] == {"enabled": True, "namespace": "my-secrets", "secretName": "my-creds"}
+    assert spec["falcon_api"] == {"cloud_region": "eu-1"}
+    assert "provisioning_token" not in spec["falconClusterGuard"].get("falcon", {})
+    assert any("inline" in w.lower() and "falconSecret" in w for w in warnings)
+    assert not any("inline-id" in w or "inline-secret" in w or "abcd1234" in w for w in warnings)
+
+
+def test_no_credentials_means_no_secret_and_no_falcon_secret_change():
+    spec, _, secrets = run_secrets("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    installNamespace: falcon-system
+""")
+    assert secrets == []
+    assert "falconSecret" not in spec
+
+
+def test_empty_falcon_api_is_removed_once_credentials_move():
+    spec, _, _ = run_secrets("""\
+  falcon_api:
+    client_id: abc
+    client_secret: xyz
+  deployNodeSensor: true
+""")
+    assert "falcon_api" not in spec
+
+
+def test_container_sensor_keeps_working_credentials_get_a_warning():
+    """The container sensor stays on the FalconDeployment and reads falcon_api, which no longer holds the credentials."""
+    _, warnings, secrets = run_secrets("""\
+  falcon_api:
+    client_id: abc
+    client_secret: xyz
+  deployNodeSensor: true
+  deployContainerSensor: true
+""")
+    assert secret_data(secrets) == {"falcon-client-id": "abc", "falcon-client-secret": "xyz"}
+    assert any("container sensor" in w and "falconSecret" in w for w in warnings)
+
+
+def test_secret_name_and_namespace_are_overridable():
+    doc = make_deployment("""\
+  falcon_api:
+    client_id: abc
+    client_secret: xyz
+  deployNodeSensor: true
+""")
+    secrets = []
+    migrate(doc, [], secrets, secret_name="my-falcon-creds", secret_namespace="creds-ns")
+    assert secrets[0]["metadata"] == {"name": "my-falcon-creds", "namespace": "creds-ns"}
+    assert doc["spec"]["falconSecret"] == {"enabled": True, "namespace": "creds-ns", "secretName": "my-falcon-creds"}
+
+
+def test_fcg_cloud_region_and_cid_stay_in_falcon_api():
+    spec, _, _ = run_secrets("""\
+  falcon_api:
+    client_id: abc
+    client_secret: xyz
+    cloud_region: us-2
+    cid: 0123456789ABCDEF0123456789ABCDEF-01
+  deployNodeSensor: true
+""")
+    assert spec["falcon_api"] == {"cloud_region": "us-2", "cid": "0123456789ABCDEF0123456789ABCDEF-01"}
+
+
+# ── main(): the Secret manifest is written and the notice does not echo credentials ──
+
+def _fd_with_credentials(tmp_path):
+    return _write_cr_file(tmp_path, "fd.yaml", "FalconDeployment",
+                          "deployNodeSensor: true\n"
+                          "falcon_api:\n  client_id: main-client-id\n  client_secret: main-client-secret\n"
+                          "falconNodeSensor:\n  installNamespace: falcon-system\n"
+                          "  falcon:\n    provisioning_token: abcd1234")
+
+
+def test_main_writes_secret_manifest_next_to_output(tmp_path, monkeypatch):
+    p = _fd_with_credentials(tmp_path)
+    out = tmp_path / "out.yaml"
+    monkeypatch.setattr(sys, "argv", ["migrate_to_clusterguard.py", str(p), "-o", str(out)])
+    main()
+
+    secret_path = tmp_path / "out-secret.yaml"
+    assert secret_path.exists()
+    docs = list(YAML(typ="safe").load_all(secret_path.read_text()))
+    assert len(docs) == 1 and docs[0]["kind"] == "Secret"
+    assert docs[0]["stringData"] == {
+        "falcon-client-id": "main-client-id", "falcon-client-secret": "main-client-secret",
+        "falcon-provisioning-token": "abcd1234",
+    }
+    assert oct(secret_path.stat().st_mode & 0o777) == "0o600"
+
+    fd_text = out.read_text()
+    for value in ("main-client-id", "main-client-secret", "abcd1234"):
+        assert value not in fd_text
+
+
+def test_main_prints_secret_notice_without_credential_values(tmp_path, monkeypatch, capsys):
+    p = _fd_with_credentials(tmp_path)
+    out = tmp_path / "out.yaml"
+    monkeypatch.setattr(sys, "argv", ["migrate_to_clusterguard.py", str(p), "-o", str(out)])
+    main()
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err
+    assert "out-secret.yaml" in combined
+    assert "credentials" in combined.lower() and "securely" in combined.lower()
+    for value in ("main-client-id", "main-client-secret", "abcd1234"):
+        assert value not in combined
+
+
+def test_main_without_credentials_writes_no_secret_manifest(tmp_path, monkeypatch, capsys):
+    p = _write_cr_file(tmp_path, "node.yaml", "FalconNodeSensor", "installNamespace: falcon-system")
+    out = tmp_path / "out.yaml"
+    monkeypatch.setattr(sys, "argv", ["migrate_to_clusterguard.py", str(p), "-o", str(out)])
+    main()
+    assert not (tmp_path / "out-secret.yaml").exists()
+    assert "securely" not in capsys.readouterr().out.lower()
+
+
+def test_main_secret_flags_and_output_path(tmp_path, monkeypatch):
+    p = _fd_with_credentials(tmp_path)
+    out = tmp_path / "out.yaml"
+    secret_out = tmp_path / "creds.yaml"
+    monkeypatch.setattr(sys, "argv", [
+        "migrate_to_clusterguard.py", str(p), "-o", str(out),
+        "--secret-name", "my-creds", "--secret-namespace", "creds-ns", "--secret-output", str(secret_out),
+    ])
+    main()
+    secret = YAML(typ="safe").load(secret_out.read_text())
+    assert secret["metadata"] == {"name": "my-creds", "namespace": "creds-ns"}
+    fd = YAML(typ="safe").load(out.read_text())
+    assert fd["spec"]["falconSecret"] == {"enabled": True, "namespace": "creds-ns", "secretName": "my-creds"}
+    assert not (tmp_path / "out-secret.yaml").exists()
+
+
+def test_preview_does_not_print_credentials(capsys):
+    doc = make_deployment("""\
+  falcon_api:
+    client_id: preview-client-id
+    client_secret: preview-client-secret
+  deployNodeSensor: true
+""")
+    migrate(doc, [], [])
+    print_migration_preview(doc, "out.yaml", confirm=False)
+    out = capsys.readouterr().out
+    assert "preview-client" not in out
+
+
+def test_missing_falcon_secret_is_warned_because_the_falcon_deployment_requires_it():
+    """deployClusterGuard needs falconSecret.enabled, so a manifest without credentials would be rejected."""
+    spec, warnings, secrets = run_secrets("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon:
+      cid: 0123456789ABCDEF0123456789ABCDEF-01
+""")
+    assert secrets == []
+    assert "falconSecret" not in spec
+    assert any("spec.falconSecret" in w and "deployClusterGuard" in w for w in warnings)
+
+
+def test_generated_secret_without_client_credentials_is_warned():
+    _, warnings, secrets = run_secrets("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon:
+      provisioning_token: abcd1234
+""")
+    assert secret_data(secrets) == {"falcon-provisioning-token": "abcd1234"}
+    assert any("falcon-client-id" in w and "falcon-client-secret" in w for w in warnings)
+
+
+def test_generated_secret_with_client_credentials_has_no_such_warning():
+    _, warnings, _ = run_secrets("""\
+  falcon_api:
+    client_id: abc
+    client_secret: xyz
+  deployNodeSensor: true
+""")
+    assert not any("falcon-client-id" in w for w in warnings)
+
+
+def test_existing_falcon_secret_drops_component_token_with_warning():
+    _, warnings, secrets = run_secrets("""\
+  falconSecret:
+    enabled: true
+    namespace: my-secrets
+    secretName: my-creds
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon:
+      provisioning_token: abcd1234
+""")
+    assert secrets == []
+    assert any("provisioning_token" in w and "falcon-provisioning-token" in w for w in warnings)
+    assert not any("abcd1234" in w for w in warnings)
+
+
+def test_inline_credentials_already_under_falcon_cluster_guard_move_to_the_secret():
+    """A FalconDeployment that already has a falconClusterGuard section from the unreleased CRD."""
+    spec, _, secrets = run_secrets("""\
+  deployNodeSensor: false
+  falconClusterGuard:
+    falcon_api:
+      client_id: fcg-id
+      client_secret: fcg-secret
+      cloud_region: us-1
+    falcon:
+      provisioning_token: abcd1234
+      trace: debug
+    controller:
+      falcon:
+        provisioning_token: abcd1234
+""")
+    fcg = spec["falconClusterGuard"]
+    assert secret_data(secrets) == {
+        "falcon-client-id": "fcg-id", "falcon-client-secret": "fcg-secret", "falcon-provisioning-token": "abcd1234",
+    }
+    assert fcg["falcon_api"] == {"cloud_region": "us-1"}
+    assert fcg["falcon"] == {"trace": "debug"}
+    assert "falcon" not in fcg.get("controller", {})
+
+
+def test_secret_values_are_always_quoted_strings():
+    """A token such as 12345678 would otherwise be dumped as a YAML integer, which stringData rejects."""
+    doc = make_deployment("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon:
+      provisioning_token: "12345678"
+""")
+    secrets = []
+    migrate(doc, [], secrets)
+    out = io.StringIO()
+    yaml.dump(secrets[0], out)
+    assert 'falcon-provisioning-token: "12345678"' in out.getvalue()

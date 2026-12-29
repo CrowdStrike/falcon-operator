@@ -10,6 +10,7 @@ import (
 // FalconDeploymentSpec defines the desired state of FalconDeployment
 // +k8s:openapi-gen=true
 // +kubebuilder:validation:XValidation:rule="!(has(self.deployClusterGuard) && self.deployClusterGuard) || ((has(self.deployNodeSensor) && !self.deployNodeSensor) && (has(self.deployAdmissionController) && !self.deployAdmissionController) && (has(self.deployImageAnalyzer) && !self.deployImageAnalyzer))",message="deployClusterGuard requires deployNodeSensor, deployAdmissionController, and deployImageAnalyzer to be false; use falconClusterGuard.imageAnalyzer.enabled for the image analyzer"
+// +kubebuilder:validation:XValidation:rule="!(has(self.deployClusterGuard) && self.deployClusterGuard) || (has(self.falconSecret) && self.falconSecret.enabled)",message="deployClusterGuard requires falconSecret.enabled to be true: FalconClusterGuard only reads the Falcon API credentials from falconSecret, not from falcon_api"
 type FalconDeploymentSpec struct {
 	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
 	// Important: Run "make" to regenerate code after modifying this file

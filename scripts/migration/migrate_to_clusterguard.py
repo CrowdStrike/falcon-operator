@@ -21,6 +21,18 @@ Deploy flags:
   those CRs. The sub-spec of a component that is not deployed is dropped with a warning instead of
   migrated, since exported manifests fill it with CRD defaults.
 
+Credentials:
+  FalconClusterGuard has no fields for the API client ID and secret or the provisioning token: it reads
+  them only from falconSecret. The migration removes falcon_api.client_id, falcon_api.client_secret and
+  falcon.provisioning_token from the manifest and writes them to a separate Secret manifest (default
+  <output>-secret.yaml, see --secret-output), then points falconSecret at it. The Secret holds the keys
+  falcon-client-id, falcon-client-secret and falcon-provisioning-token, whichever the source had.
+  A source that already enables falconSecret keeps it and nothing is copied into a new Secret. The Secret goes
+  in --secret-namespace (default falcon-secrets), not the install namespace: the namespace of a legacy
+  resource is deleted along with it. The Secret manifest contains the credentials in clear text, so store it
+  securely and delete it once it is applied. FalconClusterGuard supports one provisioning token for every
+  component, so a per-component provisioning_token that differs from it is dropped with a warning.
+
 Shared credentials:
   falcon_api and falconSecret from a deployed component's sub-spec merge key by key over the
   FalconDeployment top level, as the FalconDeployment controller does; between two deployed
@@ -29,7 +41,8 @@ Shared credentials:
   manifests always contain (falconSecret.enabled: false, falcon_api.cloud_region: autodiscover)
   never replace a configured value.
   They are never written under falconClusterGuard: the FalconDeployment controller passes its own
-  top-level values to FalconClusterGuard, and a copy there would override them.
+  top-level values to FalconClusterGuard, and a copy there would override them. Only falcon_api.cloud_region
+  and falcon_api.cid stay in falcon_api once the credentials move to the Secret.
 
 Cluster name:
   Every component shares falconClusterGuard.clusterName. A value already in the manifest wins,
@@ -39,7 +52,8 @@ Cluster name:
 Field mapping notes:
   falconNodeSensor:
     installNamespace            -> falconClusterGuard.installNamespace
-    falcon                      -> falconClusterGuard.falcon      (merged key by key; apd: false and trace: none are skipped)
+    falcon                      -> falconClusterGuard.falcon      (merged key by key; apd: false and trace: none are skipped;
+                                   provisioning_token goes to the generated Secret instead)
     falcon.cloud                -> (no equivalent, skipped with warning — use spec.falcon_api.cloud_region)
     node.tolerations            -> falconClusterGuard.nodeSensor.tolerations
     node.nodeAffinity           -> falconClusterGuard.nodeSensor.nodeAffinity
@@ -150,6 +164,7 @@ Usage:
   python3 scripts/migration/migrate_to_clusterguard.py fd.yaml node.yaml container.yaml -o migrated.yaml
   python3 scripts/migration/migrate_to_clusterguard.py fd.yaml --fcg-image-override my-registry/fcg:1.0 -o out.yaml
   python3 scripts/migration/migrate_to_clusterguard.py fd.yaml --fcg-image-pull-policy Always -o out.yaml
+  python3 scripts/migration/migrate_to_clusterguard.py fd.yaml --secret-name my-creds --secret-namespace my-ns -o out.yaml
   python3 scripts/migration/migrate_to_clusterguard.py --interactive
   python3 scripts/migration/migrate_to_clusterguard.py -i
 """
@@ -166,6 +181,7 @@ import sys
 
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
 
 # ---------------------------------------------------------------------------
@@ -197,7 +213,15 @@ _SHARED_DEFAULTS = {"falcon_api": {"cloud_region": "autodiscover"}, "falconSecre
 _FALCON_DEFAULTS = {"apd": False, "trace": "none"}
 # falcon keys only set at the FalconClusterGuard top level; the rest can be overridden per component.
 _FALCON_TOP_LEVEL_ONLY = ("cid",)
-_FALCON_OVERRIDES = ("apd", "aph", "app", "billing", "provisioning_token", "tags", "trace")
+# provisioning_token is not overridable: FalconClusterGuard reads it only from falconSecret, for every component.
+_FALCON_OVERRIDES = ("apd", "aph", "app", "billing", "tags", "trace")
+
+# The generated Secret. It is not in the install namespace, which a legacy resource owns and deletes with itself.
+_SECRET_NAME = "falcon-secret"
+_SECRET_NAMESPACE = "falcon-secrets"
+# Inline credential field -> key FalconClusterGuard reads from falconSecret.
+_API_SECRET_KEYS = {"client_id": "falcon-client-id", "client_secret": "falcon-client-secret"}
+_TOKEN_SECRET_KEY = "falcon-provisioning-token"
 
 _PULL_POLICIES = ("Always", "IfNotPresent", "Never")
 
@@ -436,6 +460,97 @@ def _promote_credentials(spec: CommentedMap, deployed: dict[str, bool], warnings
                 )
 
 
+def _pop_credentials(src, keys: dict, data: dict) -> bool:
+    """Move the credential fields in keys (field -> Secret key) out of src into data. True if any was set."""
+    if not isinstance(src, CommentedMap):
+        return False
+    found = False
+    for field, secret_key in keys.items():
+        val = src.pop(field, None)
+        if not _is_unset(val):
+            data[secret_key] = str(val)
+            found = True
+    return found
+
+
+def _drop_empty(parent: CommentedMap, key: str) -> None:
+    if isinstance(parent.get(key), CommentedMap) and not parent[key]:
+        del parent[key]
+
+
+def _move_credentials_to_secret(spec: CommentedMap, fcg: CommentedMap, deployed: dict[str, bool], warnings: list,
+                                secrets: list, secret_name: str, secret_namespace: str) -> None:
+    """Move the credentials out of the manifest into a generated Secret and point falconSecret at it.
+
+    FalconClusterGuard has no fields for the API client ID and secret or the provisioning token, so they are removed
+    from falcon_api and falconClusterGuard.falcon. Warnings never contain the values.
+    """
+    data: dict[str, str] = {}
+
+    # FalconDeployment top level, then falconClusterGuard, which the FalconDeployment controller merges over it.
+    _pop_credentials(spec.get("falcon_api"), _API_SECRET_KEYS, data)
+    _drop_empty(spec, "falcon_api")
+    _pop_credentials(fcg.get("falcon_api"), _API_SECRET_KEYS, data)
+    _drop_empty(fcg, "falcon_api")
+
+    _pop_credentials(fcg.get("falcon"), {"provisioning_token": _TOKEN_SECRET_KEY}, data)
+    _drop_empty(fcg, "falcon")
+    # The per-component overrides of a manifest that already has a falconClusterGuard section.
+    for component, path in (("controller", "falconClusterGuard.controller.falcon"),
+                            ("nodeSensor", "falconClusterGuard.nodeSensor.falcon")):
+        section = fcg.get(component)
+        if isinstance(section, CommentedMap):
+            override = {}
+            if _pop_credentials(section.get("falcon"), {"provisioning_token": _TOKEN_SECRET_KEY}, override):
+                if override[_TOKEN_SECRET_KEY] != data.get(_TOKEN_SECRET_KEY):
+                    warnings.append(_TOKEN_DROPPED.format(f"{path}.provisioning_token"))
+                data.setdefault(_TOKEN_SECRET_KEY, override[_TOKEN_SECRET_KEY])
+            _drop_empty(section, "falcon")
+
+    falcon_secret = spec.get("falconSecret")
+    if isinstance(falcon_secret, dict) and falcon_secret.get("enabled") is True:
+        if data:
+            dropped = [field for field, key in {**_API_SECRET_KEYS, "provisioning_token": _TOKEN_SECRET_KEY}.items()
+                       if key in data]
+            warnings.append(
+                f"inline {', '.join(dropped)} was removed and not copied into a new Secret because falconSecret is "
+                f"already enabled; make sure the Secret {falcon_secret.get('namespace')}/{falcon_secret.get('secretName')} "
+                f"has the matching keys ({', '.join(k for k in data)})"
+            )
+        return
+
+    if not data:
+        warnings.append(
+            "spec.falconSecret is not enabled and there were no credentials to move: FalconClusterGuard reads the "
+            "Falcon API credentials only from falconSecret, and deployClusterGuard requires falconSecret.enabled; "
+            "create a Secret with falcon-client-id and falcon-client-secret and set spec.falconSecret to it"
+        )
+        return
+
+    secret = CommentedMap()
+    secret["apiVersion"] = "v1"
+    secret["kind"] = "Secret"
+    secret["metadata"] = CommentedMap([("name", secret_name), ("namespace", secret_namespace)])
+    secret["type"] = "Opaque"
+    # Quoted so a numeric-looking token is not dumped as a YAML integer, which stringData rejects.
+    secret["stringData"] = CommentedMap((k, DoubleQuotedScalarString(v)) for k, v in data.items())
+    secrets.append(secret)
+
+    spec["falconSecret"] = CommentedMap([("enabled", True), ("namespace", secret_namespace), ("secretName", secret_name)])
+
+    if not all(k in data for k in _API_SECRET_KEYS.values()):
+        warnings.append(
+            "the generated Secret has no falcon-client-id and falcon-client-secret: add them, or FalconClusterGuard "
+            "cannot reach the Falcon API (registry.type crowdstrike and the image analyzer need them)"
+        )
+    if deployed["deployContainerSensor"]:
+        warnings.append(
+            "the container sensor stays on the FalconDeployment and now reads its credentials from falconSecret "
+            "too; falconSecret replaces its falcon_api.client_id, client_secret, falcon.cid and "
+            "provisioning_token, so add falcon-cid to the Secret if the container sensor relies on its own CID"
+        )
+
+
 def migrate_node_sensor(node_sensor: CommentedMap, fcg: CommentedMap, warnings: list) -> None:
     # Top-level fields promote to FCG spec
     _copy(node_sensor, "installNamespace", fcg, overwrite=False)
@@ -496,6 +611,12 @@ def migrate_node_sensor(node_sensor: CommentedMap, fcg: CommentedMap, warnings: 
         )
 
 
+_TOKEN_DROPPED = (
+    "{} was not migrated: FalconClusterGuard supports one provisioning token for every component, "
+    "read from the falcon-provisioning-token key of falconSecret"
+)
+
+
 def _migrate_admission_falcon(falcon, fcg: CommentedMap, warnings: list, node_sensor_deployed: bool) -> None:
     """Migrate FalconAdmission falcon settings, keeping them apart from the node sensor's.
 
@@ -511,6 +632,9 @@ def _migrate_admission_falcon(falcon, fcg: CommentedMap, warnings: list, node_se
     _merge_into(fcg, "falcon", top_level_only, "falconAdmission.falcon", "falconClusterGuard.falcon", warnings)
 
     top = fcg.get("falcon") or {}
+    token = falcon.get("provisioning_token")
+    if not _is_unset(token) and token != top.get("provisioning_token"):
+        warnings.append(_TOKEN_DROPPED.format("falconAdmission.falcon.provisioning_token"))
     overrides = CommentedMap()
     for key in _FALCON_OVERRIDES:
         # FalconAdmission and FalconClusterGuard fill in the same CRD defaults for an unset apd or trace.
@@ -751,8 +875,12 @@ def _assemble_component(kind: str, cr_spec: CommentedMap, fd_spec: CommentedMap,
 
 
 def assemble(fd_doc: CommentedMap | None, crs: dict[str, CommentedMap],
-             name: str, warnings: list[str]) -> CommentedMap:
-    """Combine FD (if any) with standalone CRDs, applying precedence. Returns FD document."""
+             name: str, warnings: list[str], secrets: list | None = None,
+             secret_name: str = _SECRET_NAME, secret_namespace: str = _SECRET_NAMESPACE) -> CommentedMap:
+    """Combine FD (if any) with standalone CRDs, applying precedence. Returns FD document.
+
+    The Secret manifest for the credentials is appended to secrets, see migrate().
+    """
     fd_given = fd_doc is not None
     if fd_doc is None:
         fd_doc = CommentedMap()
@@ -791,7 +919,7 @@ def assemble(fd_doc: CommentedMap | None, crs: dict[str, CommentedMap],
         spec[deploy_flag] = _deployed(spec, deploy_flag)
 
     # Run FCG migration
-    migrate(fd_doc, warnings)
+    migrate(fd_doc, warnings, secrets, secret_name, secret_namespace)
 
     return fd_doc
 
@@ -842,7 +970,13 @@ def _group_deploy_flags(spec: CommentedMap) -> None:
     spec.insert(insert_at, "deployClusterGuard", True)
 
 
-def migrate(doc: CommentedMap, warnings: list) -> None:
+def migrate(doc: CommentedMap, warnings: list, secrets: list | None = None,
+            secret_name: str = _SECRET_NAME, secret_namespace: str = _SECRET_NAMESPACE) -> None:
+    """Migrate a FalconDeployment document in place.
+
+    The Secret manifest generated for inline credentials is appended to secrets. Without one, the credentials
+    are still removed from the document, so a warning says they are gone.
+    """
     kind = doc.get("kind", "")
     if kind != "FalconDeployment":
         warnings.append(f"expected kind FalconDeployment, got {kind!r} — skipping document")
@@ -914,6 +1048,16 @@ def migrate(doc: CommentedMap, warnings: list) -> None:
     # FalconClusterGuard on its default registry. spec.registry itself stays for the container sensor.
     if spec.get("registry") and "registry" not in fcg and (admission_enabled or image_analyzer_enabled):
         _translate_registry(spec["registry"], fcg, warnings, "FalconDeployment spec.registry")
+
+    if secrets is None:
+        secrets = []
+        has_credentials = any(
+            isinstance(src, dict) and any(not _is_unset(src.get(f)) for f in (*_API_SECRET_KEYS, "provisioning_token"))
+            for src in (spec.get("falcon_api"), fcg.get("falcon_api"), fcg.get("falcon"))
+        )
+        if has_credentials:
+            warnings.append("inline credentials were removed from the manifest and no Secret was generated")
+    _move_credentials_to_secret(spec, fcg, deployed, warnings, secrets, secret_name, secret_namespace)
 
     _group_deploy_flags(spec)
 
@@ -1127,16 +1271,61 @@ def print_migration_preview(fd_doc: CommentedMap, output_path: str, confirm: boo
     print()
 
 
-def print_next_steps(output_path: str, input_files: list[str]) -> None:
+def _default_secret_path(output_path: str) -> str:
+    root, ext = os.path.splitext(output_path)
+    return f"{root}-secret{ext or '.yaml'}"
+
+
+def _write_secret_manifest(secrets: list, path: str, _yaml: YAML) -> None:
+    """Write the generated Secret manifests, readable by the owner only, since they hold credentials."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # O_CREAT keeps the mode of a file that already exists.
+    os.chmod(path, 0o600)
+    with os.fdopen(fd, "w") as f:
+        for i, secret in enumerate(secrets):
+            if i:
+                f.write("---\n")
+            _yaml.dump(secret, f)
+
+
+def print_secret_notice(secret_path: str, secrets: list) -> None:
+    """Tell the user where the Secret manifest is. Names the keys only, never the values."""
+    sep = "─" * 60
+    secret = secrets[0]
+    name, namespace = secret["metadata"]["name"], secret["metadata"]["namespace"]
+    print(f"\n{sep}")
+    print("  Credentials moved to a Secret")
+    print(sep)
+    print(f"""
+  FalconClusterGuard reads its credentials only from falconSecret. The inline values were
+  removed from the migrated manifest and written to:
+
+    {secret_path}   (Secret {namespace}/{name}, keys: {", ".join(secret["stringData"])})
+
+  WARNING: this file contains credentials in clear text. Store and apply it securely, do not
+  commit it to source control, and delete it once it is applied. Create the namespace first if
+  it does not exist, and apply the Secret before the migrated manifest:
+
+    kubectl create namespace {namespace}
+    kubectl apply -f {secret_path}""")
+    print(sep)
+
+
+def print_next_steps(output_path: str, input_files: list[str], secret_path: str | None = None) -> None:
     sep = "─" * 60
     print(f"\n{sep}")
     print("  Next steps")
     print(sep)
+    secret_step = (
+        f"\n   The migration moved your credentials into {secret_path}. Apply it first, as described above,\n"
+        "   and keep it out of source control.\n"
+        if secret_path else ""
+    )
     print(f"""
 1) Review the migrated manifest:
 
    diff {input_files[0]} {output_path}
-
+{secret_step}
 2) Deploy the new operator (if not already done):
 
    kubectl apply -f https://github.com/crowdstrike/falcon-operator/releases/latest/download/falcon-operator.yaml
@@ -1428,6 +1617,14 @@ def main() -> None:
                         help="Override falconClusterGuard.controller.admissionControlEnabled (true/false)")
     parser.add_argument("--image-analyzer", metavar="BOOL",
                         help="Override falconClusterGuard.imageAnalyzer.enabled (true/false)")
+    parser.add_argument("--secret-name", default=_SECRET_NAME,
+                        help=f"Name of the Secret generated for inline credentials (default: {_SECRET_NAME})")
+    parser.add_argument("--secret-namespace", default=_SECRET_NAMESPACE,
+                        help=f"Namespace of the generated Secret; must exist before it is applied "
+                             f"(default: {_SECRET_NAMESPACE})")
+    parser.add_argument("--secret-output", metavar="PATH",
+                        help="Where to write the generated Secret manifest, which contains credentials "
+                             "(default: <output>-secret.yaml)")
     args = parser.parse_args()
 
     # Parse bool flags early so errors surface before any work begins
@@ -1459,8 +1656,9 @@ def main() -> None:
         fcg_image_pull_policy = args.fcg_image_pull_policy
 
     warnings: list[str] = []
+    secrets: list[CommentedMap] = []
     fd_doc, crs = load_files(file_paths, warnings)
-    fd = assemble(fd_doc, crs, name, warnings)
+    fd = assemble(fd_doc, crs, name, warnings, secrets, args.secret_name, args.secret_namespace)
     apply_overrides(fd, fcg_image_override, fcg_image_pull_policy,
                     admission_control=admission_control_override,
                     image_analyzer=image_analyzer_override)
@@ -1482,10 +1680,16 @@ def main() -> None:
 
     print(f"\nMigrated manifest written to: {output_path}")
 
+    secret_path = None
+    if secrets:
+        secret_path = args.secret_output or _default_secret_path(output_path)
+        _write_secret_manifest(secrets, secret_path, _yaml)
+        print_secret_notice(secret_path, secrets)
+
     show_cluster_resources()
 
     if interactive:
-        print_next_steps(output_path, file_paths)
+        print_next_steps(output_path, file_paths, secret_path)
 
 
 if __name__ == "__main__":

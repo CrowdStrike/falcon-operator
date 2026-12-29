@@ -58,8 +58,8 @@ func sensorCID(t *testing.T, c client.Client) string {
 
 func TestReconcile_NodeSensorFalconOverridesTopLevel(t *testing.T) {
 	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
-		s.Falcon = falconv1alpha1.FalconSensor{CID: ptr.To(firstCID), Trace: "warn", Tags: []string{"top"}, Billing: "metered"}
-		s.NodeSensor.Falcon = falconv1alpha1.FalconClusterGuardFalconOverrides{Trace: "debug", PToken: "abcd1234"}
+		s.Falcon = falconv1alpha1.FalconClusterGuardFalconSensor{CID: ptr.To(firstCID), Trace: "warn", Tags: []string{"top"}, Billing: "metered"}
+		s.NodeSensor.Falcon = falconv1alpha1.FalconClusterGuardFalconOverrides{Trace: "debug"}
 		s.ClusterGuardControllerConfig.Falcon = falconv1alpha1.FalconClusterGuardFalconOverrides{Tags: []string{"controller"}}
 	})
 	reconcileFCG(t, r, c)
@@ -78,16 +78,6 @@ func TestReconcile_NodeSensorFalconOverridesTopLevel(t *testing.T) {
 		if cm.Data[k] != v {
 			t.Errorf("%s = %q, want %q", k, cm.Data[k], v)
 		}
-	}
-	if v, ok := cm.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]; ok {
-		t.Errorf("ConfigMap FALCONCTL_OPT_PROVISIONING_TOKEN = %q, want it only in the Secret", v)
-	}
-	secret := &corev1.Secret{}
-	if err := c.Get(context.Background(), types.NamespacedName{Name: common.SensitiveSecretName(common.ClusterGuardNodeSensorConfigMapName), Namespace: cmNamespace}, secret); err != nil {
-		t.Fatal(err)
-	}
-	if got := string(secret.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]); got != "abcd1234" {
-		t.Errorf("Secret FALCONCTL_OPT_PROVISIONING_TOKEN = %q, want %q", got, "abcd1234")
 	}
 }
 
@@ -150,12 +140,12 @@ func TestReconcile_KeepsSpecCIDWhenFalconSecretHasNone(t *testing.T) {
 
 // The fake credentials would fail an API lookup, so this passes only if the spec CID is used as is.
 func TestReconcile_SpecCIDSkipsAPILookup(t *testing.T) {
+	fakeCredsSecret := newFalconSecret(map[string]string{"falcon-client-id": "fake-id", "falcon-client-secret": "fake-secret"})
 	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
 		s.Falcon.CID = ptr.To(firstCID)
-		s.FalconAPI = &falconv1alpha1.FalconClusterGuardFalconAPI{HostOverride: "http://127.0.0.1:1", FalconAPI: falconv1alpha1.FalconAPI{
-			ClientId: "fake-id", ClientSecret: "fake-secret", CloudRegion: "us-1",
-		}}
-	})
+		s.FalconAPI = &falconv1alpha1.FalconClusterGuardFalconAPI{HostOverride: "http://127.0.0.1:1", CloudRegion: "us-1"}
+		s.FalconSecret = enabledFalconSecret(fakeCredsSecret)
+	}, fakeCredsSecret)
 	reconcileFCG(t, r, c)
 	if got := sensorCID(t, c); got != firstCID {
 		t.Errorf("CID = %q, want %q", got, firstCID)
@@ -170,5 +160,8 @@ func TestReconcile_CrowdStrikeRegistryWithoutCredentialsFails(t *testing.T) {
 	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "test-fcg"}})
 	if err == nil || !strings.Contains(err.Error(), "requires Falcon API credentials") {
 		t.Errorf("Reconcile() error = %v, want one saying registry.type crowdstrike requires Falcon API credentials", err)
+	}
+	if err != nil && !strings.Contains(err.Error(), "falconSecret") {
+		t.Errorf("Reconcile() error = %v, want one naming falconSecret", err)
 	}
 }
