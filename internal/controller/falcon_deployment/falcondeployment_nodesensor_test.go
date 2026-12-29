@@ -61,6 +61,9 @@ var _ = Describe("FalconDeployment FalconNodeSensor deletion", func() {
 			},
 		}
 		fd.Spec.FalconClusterGuard.InstallNamespace = "falcon-clusterguard"
+		if deployClusterGuard {
+			fd.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: "falcon-secrets", SecretName: "falcon-secret"}
+		}
 		fd.Spec.FalconNodeSensor.Node.NodeCleanup = disableCleanup
 		Expect(k8sClient.Create(ctx, fd)).To(Succeed())
 		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(fd)})

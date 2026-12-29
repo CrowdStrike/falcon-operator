@@ -375,7 +375,7 @@ func (s *FalconClusterGuardController) GetConfigMapWatcherEnabled() bool {
 
 // FalconClusterGuardFalconOverrides overrides the top-level falcon sensor settings for one component, for example to
 // raise the trace level of the node sensor only. A field left unset uses the top-level value. The CID is only set at the
-// top level.
+// top level, and the provisioning token only comes from the FalconSecret, so neither can be overridden per component.
 type FalconClusterGuardFalconOverrides struct {
 	// Disable the Falcon Sensor's use of a proxy.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Disable Falcon Proxy",order=1,xDescriptors="urn:alm:descriptor:com.tectonic.ui:booleanSwitch"
@@ -395,12 +395,6 @@ type FalconClusterGuardFalconOverrides struct {
 	// +kubebuilder:validation:Enum:=default;metered
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Billing",order=6
 	Billing string `json:"billing,omitempty"`
-
-	// Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-	// Not replaced by the FalconSecret, which only sets the top-level provisioning token.
-	// +kubebuilder:validation:Pattern:="^[0-9a-fA-F]{8}$"
-	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Provisioning Token",order=7
-	PToken string `json:"provisioning_token,omitempty"`
 
 	// Sensor grouping tags are optional, user-defined identifiers that can used to group and filter hosts. Allowed characters: all alphanumerics, '/', '-', and '_'.
 	// Replaces the top-level tags rather than adding to them.
@@ -427,9 +421,6 @@ func (o FalconClusterGuardFalconOverrides) ApplyTo(base FalconSensor) FalconSens
 	if o.Billing != "" {
 		base.Billing = o.Billing
 	}
-	if o.PToken != "" {
-		base.PToken = o.PToken
-	}
 	if len(o.Tags) > 0 {
 		base.Tags = o.Tags
 	}
@@ -439,9 +430,58 @@ func (o FalconClusterGuardFalconOverrides) ApplyTo(base FalconSensor) FalconSens
 	return base
 }
 
-// FalconClusterGuardFalconAPI configures connection from your local Falcon operator to CrowdStrike Falcon platform.
+// FalconClusterGuardFalconSensor configures the Falcon sensor settings shared by every FalconClusterGuard component.
+// It has no provisioning token: that, like the API credentials, only comes from the FalconSecret.
+type FalconClusterGuardFalconSensor struct {
+	// Falcon Customer ID (CID)
+	// +kubebuilder:validation:Pattern:="^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$"
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Customer ID (CID)",order=1
+	CID *string `json:"cid,omitempty"`
+
+	// Disable the Falcon Sensor's use of a proxy.
+	// +kubebuilder:default:=false
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Disable Falcon Proxy",order=3,xDescriptors="urn:alm:descriptor:com.tectonic.ui:booleanSwitch"
+	APD *bool `json:"apd,omitempty"`
+
+	// The application proxy host to use for Falcon sensor proxy configuration.
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Proxy Host",order=4
+	APH string `json:"aph,omitempty"`
+
+	// The application proxy port to use for Falcon sensor proxy configuration.
+	// +kubebuilder:validation:Minimum:=0
+	// +kubebuilder:validation:Maximum:=65535
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Proxy Port",order=5,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:number"}
+	APP *int `json:"app,omitempty"`
+
+	// Utilize default or Pay-As-You-Go billing.
+	// +kubebuilder:validation:Enum:=default;metered
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Billing",order=8
+	Billing string `json:"billing,omitempty"`
+
+	// Sensor grouping tags are optional, user-defined identifiers that can used to group and filter hosts. Allowed characters: all alphanumerics, '/', '-', and '_'.
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Sensor Grouping Tags",order=6
+	Tags []string `json:"tags,omitempty"`
+
+	// Set sensor trace level.
+	// +kubebuilder:validation:Enum:=none;err;warn;info;debug
+	// +kubebuilder:default:=none
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Trace Level",order=7
+	Trace string `json:"trace,omitempty"`
+}
+
+// FalconClusterGuardFalconAPI configures how your local Falcon operator reaches the CrowdStrike Falcon platform.
+// The API client ID and secret are not part of it: they only come from the FalconSecret.
 type FalconClusterGuardFalconAPI struct {
-	FalconAPI `json:",inline"`
+	// Cloud Region defines CrowdStrike Falcon Cloud Region to which the operator will connect and register.
+	// +kubebuilder:validation:Enum=autodiscover;us-1;us-2;us-3;eu-1;us-gov-1;us-gov-2
+	// +kubebuilder:default=autodiscover
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="CrowdStrike Falcon Cloud Region",order=3
+	CloudRegion string `json:"cloud_region,omitempty"`
+
+	// Falcon Customer ID (CID) Override (optional, default is derived from the API Key pair)
+	// +kubebuilder:validation:Pattern="^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$"
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Customer ID (CID)",order=4
+	CID *string `json:"cid,omitempty"`
 
 	// Specifies the hostname of the API endpoint to use, for example api.crowdstrike.com. When set, cloud_region is
 	// not used to select the API endpoint. If blank, the API endpoint of cloud_region is used.
@@ -449,16 +489,6 @@ type FalconClusterGuardFalconAPI struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="API Host Override",order=5
 	// +optional
 	HostOverride string `json:"host_override,omitempty"`
-}
-
-// API returns the FalconAPI configuration with HostOverride applied, or nil when fa is nil.
-func (fa *FalconClusterGuardFalconAPI) API() *FalconAPI {
-	if fa == nil {
-		return nil
-	}
-	api := fa.FalconAPI
-	api.HostOverride = fa.HostOverride
-	return &api
 }
 
 // FalconClusterGuardSpec defines the desired state of FalconClusterGuard
@@ -471,19 +501,22 @@ type FalconClusterGuardSpec struct {
 	// CrowdStrike Falcon sensor configuration
 	// +kubebuilder:default:={}
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Sensor Configuration",order=1
-	Falcon FalconSensor `json:"falcon,omitempty"`
+	Falcon FalconClusterGuardFalconSensor `json:"falcon,omitempty"`
 
 	// FalconAPI configures connection from your local Falcon operator to CrowdStrike Falcon platform.
+	// The API client ID and secret are provided only through falconSecret.
 	//
-	// When configured, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
+	// When falconSecret is enabled, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
 	//
 	// If using the API is not desired, the sensor can be manually configured by setting the Image field.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Platform API Configuration",order=2
 	// +optional
 	FalconAPI *FalconClusterGuardFalconAPI `json:"falcon_api,omitempty"`
 
-	// FalconSecret config is used to inject k8s secrets with sensitive data for the FalconAPI.
-	// The following Falcon values are supported by k8s secret injection:
+	// FalconSecret names an existing k8s secret that is the ONLY way to provide the Falcon API client ID and secret
+	// and the provisioning token to FalconClusterGuard; none of them can be set in this resource.
+	// It is required unless registry.type is private and imageAnalyzer is not enabled.
+	// The following keys are read from the secret:
 	//   falcon-client-id
 	//   falcon-client-secret
 	//   falcon-cid
@@ -555,6 +588,11 @@ type FalconClusterGuardSpec struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,shortName=fcg,categories={falcon}
+// The rules sit on the resource rather than on FalconClusterGuardSpec: FalconDeployment embeds that spec with its
+// defaults applied even when deployClusterGuard is false, where the rules must not apply. "namespace" is a reserved
+// CEL word, hence __namespace__.
+// +kubebuilder:validation:XValidation:rule="(has(self.spec.registry) && has(self.spec.registry.type) && self.spec.registry.type == 'private' && !(has(self.spec.imageAnalyzer) && has(self.spec.imageAnalyzer.enabled) && self.spec.imageAnalyzer.enabled)) || (has(self.spec.falconSecret) && self.spec.falconSecret.enabled)",message="falconSecret.enabled must be true when registry.type is crowdstrike (the default) or imageAnalyzer.enabled is true: FalconClusterGuard reads the Falcon API credentials only from falconSecret"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.falconSecret) || !self.spec.falconSecret.enabled || (has(self.spec.falconSecret.__namespace__) && self.spec.falconSecret.__namespace__ != '' && has(self.spec.falconSecret.secretName) && self.spec.falconSecret.secretName != '')",message="falconSecret.namespace and falconSecret.secretName are required when falconSecret.enabled is true"
 // +kubebuilder:printcolumn:name="Sensor",type="string",JSONPath=".status.sensor",description="Version of the Falcon Sensor"
 // +kubebuilder:printcolumn:name="Node Sensor",type="string",JSONPath=".spec.nodeSensor.enabled",description="Node sensor component enabled"
 // +kubebuilder:printcolumn:name="Controller",type="string",JSONPath=".spec.controller.disableClusterGuardController",description="Cluster Guard Controller disabled when set"
@@ -590,43 +628,6 @@ type FalconClusterGuardList struct {
 
 func init() {
 	SchemeBuilder.Register(&FalconClusterGuard{}, &FalconClusterGuardList{})
-}
-
-// FalconCRD interface implementation
-
-// GetFalconSecretSpec returns the FalconSecret configuration
-func (f *FalconClusterGuard) GetFalconSecretSpec() FalconSecret {
-	return f.Spec.FalconSecret
-}
-
-// GetFalconAPISpec returns the FalconAPI configuration
-func (f *FalconClusterGuard) GetFalconAPISpec() *FalconAPI {
-	if f.Spec.FalconAPI == nil {
-		return nil
-	}
-	return &f.Spec.FalconAPI.FalconAPI
-}
-
-// SetFalconAPISpec sets the FalconAPI configuration, keeping the host override
-func (f *FalconClusterGuard) SetFalconAPISpec(api *FalconAPI) {
-	if api == nil {
-		f.Spec.FalconAPI = nil
-		return
-	}
-	if f.Spec.FalconAPI == nil {
-		f.Spec.FalconAPI = &FalconClusterGuardFalconAPI{}
-	}
-	f.Spec.FalconAPI.FalconAPI = *api
-}
-
-// GetFalconSpec returns the FalconSensor configuration
-func (f *FalconClusterGuard) GetFalconSpec() FalconSensor {
-	return f.Spec.Falcon
-}
-
-// SetFalconSpec sets the FalconSensor configuration
-func (f *FalconClusterGuard) SetFalconSpec(sensor FalconSensor) {
-	f.Spec.Falcon = sensor
 }
 
 // GetClusterName returns the cluster name shared by all components.

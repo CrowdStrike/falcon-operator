@@ -2,11 +2,13 @@ package falcon
 
 import (
 	"context"
+	"encoding/json"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -36,6 +38,7 @@ var _ = Describe("FalconDeployment FalconClusterGuard ownership", func() {
 				DeployImageAnalyzer:       ptr.To(false),
 				DeployContainerSensor:     ptr.To(false),
 				DeployClusterGuard:        ptr.To(deployClusterGuard),
+				FalconSecret:              falconv1alpha1.FalconSecret{Enabled: true, Namespace: "falcon-secrets", SecretName: "falcon-secret"},
 				FalconAdmission:           falconv1alpha1.FalconAdmissionSpec{Registry: registry},
 				FalconImageAnalyzer:       falconv1alpha1.FalconImageAnalyzerSpec{Registry: registry},
 				FalconContainerSensor:     falconv1alpha1.FalconContainerSpec{Registry: registry},
@@ -51,6 +54,7 @@ var _ = Describe("FalconDeployment FalconClusterGuard ownership", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: name},
 		}
 		fcg.Spec.InstallNamespace = "standalone"
+		fcg.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: "falcon-secrets", SecretName: "falcon-secret"}
 		if owner != nil {
 			Expect(ctrl.SetControllerReference(owner, fcg, k8sClient.Scheme())).To(Succeed())
 		}
@@ -132,6 +136,43 @@ var _ = Describe("FalconDeployment FalconClusterGuard ownership", func() {
 		Expect(fcg.Spec.InstallNamespace).To(Equal("falcon-clusterguard"))
 		Expect(meta.IsStatusConditionTrue(fd.Status.Conditions, clusterGuardReadyCondition)).To(BeTrue())
 		expectSuccess(fd)
+	})
+
+	It("passes the FalconClusterGuard only the non-secret API settings and the falconSecret", func() {
+		const inlineSecret = "inline-client-secret-value"
+		fd := newFalconDeployment("fd-no-secrets", true)
+		fd.Spec.FalconAPI = &falconv1alpha1.FalconAPI{
+			CloudRegion: "us-2", ClientId: "inline-client-id-value", ClientSecret: inlineSecret,
+			CID: ptr.To("11111111111111111111111111111111-11"),
+		}
+		fd.Spec.FalconClusterGuard.Falcon.Trace = "debug"
+		Expect(k8sClient.Update(ctx, fd)).To(Succeed())
+
+		// The FalconDeployment reads the falconSecret to resolve the cloud region. A set region needs no API call.
+		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "falcon-secrets"}}
+		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, ns))).To(Succeed())
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "falcon-secret", Namespace: "falcon-secrets"},
+			StringData: map[string]string{"falcon-client-id": "secret-client-id", "falcon-client-secret": "secret-client-secret"},
+		}
+		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, secret))).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, secret))).To(Succeed()) })
+
+		fd = reconcileFD(fd)
+		expectSuccess(fd)
+
+		fcg := &falconv1alpha1.FalconClusterGuard{}
+		Expect(k8sClient.Get(ctx, clusterGuardKey, fcg)).To(Succeed())
+		Expect(fcg.Spec.FalconAPI).NotTo(BeNil())
+		Expect(fcg.Spec.FalconAPI.CloudRegion).To(Equal("us-2"))
+		Expect(fcg.Spec.FalconAPI.CID).To(HaveValue(Equal("11111111111111111111111111111111-11")))
+		Expect(fcg.Spec.FalconSecret).To(Equal(fd.Spec.FalconSecret))
+		Expect(fcg.Spec.Falcon.Trace).To(Equal("debug"))
+
+		stored, err := json.Marshal(fcg.Spec)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(stored)).NotTo(ContainSubstring("inline-client-id-value"))
+		Expect(string(stored)).NotTo(ContainSubstring(inlineSecret))
 	})
 
 	It("updates the FalconClusterGuard it controls", func() {
@@ -331,8 +372,33 @@ var _ = Describe("FalconDeployment deployClusterGuard validation", func() {
 		Entry("legacy flags left to their defaults", "cg-with-defaults", map[string]interface{}{"deployClusterGuard": true}),
 	)
 
+	It("should reject deployClusterGuard without an enabled falconSecret", func() {
+		err := k8sClient.Create(ctx, newFalconDeployment("cg-no-secret", legacyOff(map[string]interface{}{})))
+		Expect(err).To(HaveOccurred())
+		Expect(errors.IsInvalid(err)).To(BeTrue(), err.Error())
+		Expect(err.Error()).To(ContainSubstring("falconSecret"))
+		Expect(err.Error()).To(ContainSubstring("FalconClusterGuard only reads"))
+	})
+
+	It("should reject deployClusterGuard with a disabled falconSecret", func() {
+		spec := legacyOff(map[string]interface{}{"falconSecret": map[string]interface{}{"enabled": false}})
+		err := k8sClient.Create(ctx, newFalconDeployment("cg-disabled-secret", spec))
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("FalconClusterGuard only reads"))
+	})
+
+	It("should accept deployClusterGuard with an enabled falconSecret", func() {
+		spec := legacyOff(map[string]interface{}{
+			"falconSecret": map[string]interface{}{"enabled": true, "namespace": "falcon-secrets", "secretName": "falcon-secret"},
+		})
+		resource := newFalconDeployment("cg-secret", spec)
+		Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+	})
+
 	It("should accept deployClusterGuard with the legacy components off", func() {
-		resource := newFalconDeployment("cg-legacy-off", legacyOff(map[string]interface{}{"deployContainerSensor": true}))
+		resource := newFalconDeployment("cg-legacy-off", legacyOff(map[string]interface{}{"deployContainerSensor": true,
+			"falconSecret": map[string]interface{}{"enabled": true, "namespace": "falcon-secrets", "secretName": "falcon-secret"}}))
 		Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 		Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
 	})

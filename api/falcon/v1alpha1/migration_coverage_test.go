@@ -327,11 +327,42 @@ func TestMigrationScriptFieldCoverage(t *testing.T) {
 				"updateStrategy",
 			},
 		},
-		// The script lists these keys in _FALCON_OVERRIDES.
+		// The script lists these keys in _FALCON_OVERRIDES. provisioning_token is not one of them: FalconClusterGuard
+		// takes it only from falconSecret, and the script drops a per-component token with a warning.
 		{
 			name:   "FalconClusterGuardFalconOverrides",
 			typ:    reflect.TypeFor[falconv1alpha1.FalconClusterGuardFalconOverrides](),
-			fields: []string{"apd", "aph", "app", "billing", "provisioning_token", "tags", "trace"},
+			fields: []string{"apd", "aph", "app", "billing", "tags", "trace"},
+		},
+		// falconClusterGuard.falcon takes every FalconSensor key but provisioning_token, which the script moves into a
+		// Secret.
+		{
+			name:   "FalconClusterGuardFalconSensor",
+			typ:    reflect.TypeFor[falconv1alpha1.FalconClusterGuardFalconSensor](),
+			fields: []string{"apd", "aph", "app", "billing", "cid", "tags", "trace"},
+		},
+		// falcon_api stays at the FalconDeployment top level, so the script only reads its cloud_region and cid for
+		// FalconClusterGuard and moves client_id and client_secret into a Secret.
+		{
+			name:   "FalconClusterGuardFalconAPI",
+			typ:    reflect.TypeFor[falconv1alpha1.FalconClusterGuardFalconAPI](),
+			fields: []string{"cid", "cloud_region", "host_override"},
+		},
+		// The script reads these credential fields and writes them to the Secret it generates.
+		{
+			name:   "FalconAPI",
+			typ:    reflect.TypeFor[falconv1alpha1.FalconAPI](),
+			fields: []string{"cid", "client_id", "client_secret", "cloud_region"},
+		},
+		{
+			name:   "FalconSensor",
+			typ:    reflect.TypeFor[falconv1alpha1.FalconSensor](),
+			fields: []string{"apd", "aph", "app", "billing", "cid", "provisioning_token", "tags", "trace"},
+		},
+		{
+			name:   "FalconSecret",
+			typ:    reflect.TypeFor[falconv1alpha1.FalconSecret](),
+			fields: []string{"enabled", "namespace", "secretName"},
 		},
 		{
 			name:   "FalconClusterGuardRegistrySpec",
@@ -399,7 +430,7 @@ func TestMigrationScriptVerbatimCopies(t *testing.T) {
 		src    reflect.Type
 		dst    reflect.Type
 		fields []string
-		// stripped lists source paths the script removes before copying.
+		// stripped lists source paths the script removes before copying: the script moves credentials into a Secret.
 		stripped []string
 	}{
 		{
@@ -407,7 +438,7 @@ func TestMigrationScriptVerbatimCopies(t *testing.T) {
 			src:      reflect.TypeFor[falconv1alpha1.FalconNodeSensorSpec](),
 			dst:      reflect.TypeFor[falconv1alpha1.FalconClusterGuardSpec](),
 			fields:   []string{"installNamespace", "falcon"},
-			stripped: []string{"falcon.cloud"},
+			stripped: []string{"falcon.cloud", "falcon.provisioning_token"},
 		},
 		// Credentials move to the FalconDeployment top level, which the controller passes to FalconClusterGuard.
 		{
@@ -432,10 +463,11 @@ func TestMigrationScriptVerbatimCopies(t *testing.T) {
 			},
 		},
 		{
-			name:   "FalconAdmissionSpec to FalconClusterGuardSpec",
-			src:    reflect.TypeFor[falconv1alpha1.FalconAdmissionSpec](),
-			dst:    reflect.TypeFor[falconv1alpha1.FalconClusterGuardSpec](),
-			fields: []string{"installNamespace", "falcon"},
+			name:     "FalconAdmissionSpec to FalconClusterGuardSpec",
+			src:      reflect.TypeFor[falconv1alpha1.FalconAdmissionSpec](),
+			dst:      reflect.TypeFor[falconv1alpha1.FalconClusterGuardSpec](),
+			fields:   []string{"installNamespace", "falcon"},
+			stripped: []string{"falcon.provisioning_token"},
 		},
 		{
 			name:   "FalconAdmissionSpec to FalconDeploymentSpec",

@@ -509,8 +509,14 @@ func (r *FalconDeploymentReconciler) reconcileClusterGuard(ctx context.Context, 
 		return clusterGuardConflict(otherClusterGuard.Name), nil
 	}
 
+	// FalconClusterGuard has no fields for the API credentials, which it reads from the falconSecret only.
 	newClusterGuard := &falconv1alpha1.FalconClusterGuard{}
-	newClusterGuard.SetFalconAPISpec(falconDeployment.Spec.FalconAPI.DeepCopy())
+	if fa := falconDeployment.Spec.FalconAPI; fa != nil {
+		newClusterGuard.Spec.FalconAPI = &falconv1alpha1.FalconClusterGuardFalconAPI{CloudRegion: fa.CloudRegion}
+		if fa.CID != nil {
+			newClusterGuard.Spec.FalconAPI.CID = ptr.To(*fa.CID)
+		}
+	}
 	newClusterGuard.Spec.FalconSecret = falconDeployment.Spec.FalconSecret
 	newClusterGuard.ObjectMeta = metav1.ObjectMeta{Name: common.FalconClusterGuard}
 

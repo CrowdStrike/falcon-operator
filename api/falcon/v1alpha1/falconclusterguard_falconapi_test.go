@@ -1,50 +1,71 @@
 package v1alpha1
 
-import "testing"
+import (
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+)
 
-func TestFalconClusterGuardFalconAPI_API(t *testing.T) {
-	var nilAPI *FalconClusterGuardFalconAPI
-	if got := nilAPI.API(); got != nil {
-		t.Errorf("API() on nil = %+v, want nil", got)
+func TestFalconClusterGuardFalconAPI_JSONFields(t *testing.T) {
+	var got []string
+	for field := range reflect.TypeFor[FalconClusterGuardFalconAPI]().Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		got = append(got, name)
 	}
-
-	fa := &FalconClusterGuardFalconAPI{
-		FalconAPI:    FalconAPI{CloudRegion: "us-1", ClientId: "id", ClientSecret: "secret"},
-		HostOverride: "api.example.com",
-	}
-	got := fa.API()
-	if got.HostOverride != "api.example.com" || got.CloudRegion != "us-1" || got.ClientId != "id" {
-		t.Errorf("API() = %+v, want the FalconAPI with HostOverride api.example.com", got)
-	}
-	if cfg := got.ApiConfig(); cfg.Host() != "api.example.com" {
-		t.Errorf("ApiConfig().Host() = %q, want api.example.com", cfg.Host())
-	}
-
-	got.ClientId = "changed"
-	if fa.ClientId != "id" {
-		t.Error("API() must return a copy, not a pointer into the spec")
+	sort.Strings(got)
+	want := []string{"cid", "cloud_region", "host_override"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("falcon_api JSON fields = %v, want %v", got, want)
 	}
 }
 
-func TestFalconClusterGuard_SetFalconAPISpecKeepsHostOverride(t *testing.T) {
-	fcg := &FalconClusterGuard{Spec: FalconClusterGuardSpec{
-		FalconAPI: &FalconClusterGuardFalconAPI{HostOverride: "api.example.com"},
-	}}
-
-	// As InjectFalconSecretData does with the credentials from a FalconSecret.
-	api := fcg.GetFalconAPISpec()
-	api.ClientId = "injected-id"
-	fcg.SetFalconAPISpec(api)
-	if got := fcg.Spec.FalconAPI; got.ClientId != "injected-id" || got.HostOverride != "api.example.com" {
-		t.Errorf("Spec.FalconAPI = %+v, want the injected client ID and HostOverride api.example.com", got)
+func TestFalconClusterGuardFalconSensor_JSONFields(t *testing.T) {
+	var got []string
+	for field := range reflect.TypeFor[FalconClusterGuardFalconSensor]().Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		got = append(got, name)
 	}
-
-	empty := &FalconClusterGuard{}
-	if empty.GetFalconAPISpec() != nil {
-		t.Error("GetFalconAPISpec() should be nil when falcon_api is not set")
-	}
-	empty.SetFalconAPISpec(&FalconAPI{ClientId: "injected-id"})
-	if empty.Spec.FalconAPI == nil || empty.Spec.FalconAPI.ClientId != "injected-id" {
-		t.Errorf("SetFalconAPISpec() on an unset falcon_api = %+v, want the injected client ID", empty.Spec.FalconAPI)
+	sort.Strings(got)
+	want := []string{"apd", "aph", "app", "billing", "cid", "tags", "trace"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("falcon JSON fields = %v, want %v", got, want)
 	}
 }
+
+// FalconClusterGuard is unreleased and reads credentials only from falconSecret, so no type in its spec may carry them.
+func TestFalconClusterGuardSpecHasNoSecretFields(t *testing.T) {
+	forbidden := map[string]bool{"client_id": true, "client_secret": true, "provisioning_token": true}
+	seen := map[reflect.Type]bool{}
+	var walk func(path string, typ reflect.Type)
+	walk = func(path string, typ reflect.Type) {
+		for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice || typ.Kind() == reflect.Array {
+			typ = typ.Elem()
+		}
+		if typ.Kind() == reflect.Map {
+			walk(path+"{}", typ.Elem())
+			return
+		}
+		if typ.Kind() != reflect.Struct || typ.PkgPath() != apiPkgPath || seen[typ] {
+			return
+		}
+		seen[typ] = true
+		for field := range typ.Fields() {
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if field.Anonymous && name == "" {
+				walk(path, field.Type)
+				continue
+			}
+			if name == "" || name == "-" {
+				continue
+			}
+			if forbidden[name] {
+				t.Errorf("%s.%s is a secret field; FalconClusterGuard must take it from falconSecret", path, name)
+			}
+			walk(path+"."+name, field.Type)
+		}
+	}
+	walk("spec", reflect.TypeFor[FalconClusterGuardSpec]())
+}
+
+var apiPkgPath = reflect.TypeFor[FalconClusterGuardSpec]().PkgPath()

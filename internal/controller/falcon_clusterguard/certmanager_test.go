@@ -48,7 +48,7 @@ func newCertManagerReconciler(t *testing.T, installed bool) (*FalconClusterGuard
 			InstallNamespace: cmNamespace,
 			Image:            "registry.example.com/falcon-clusterguard:1.0",
 			Registry:         falconv1alpha1.FalconClusterGuardRegistrySpec{Type: falconv1alpha1.RegistryTypeFalconClusterGuardPrivate},
-			Falcon:           falconv1alpha1.FalconSensor{CID: ptr.To("1234567890ABCDEF1234567890ABCDEF-12")},
+			Falcon:           falconv1alpha1.FalconClusterGuardFalconSensor{CID: ptr.To("1234567890ABCDEF1234567890ABCDEF-12")},
 			ImageAnalyzer:    falconv1alpha1.FalconClusterGuardImageAnalyzerSpec{Enabled: ptr.To(true)},
 			CertManager: falconv1alpha1.FalconClusterGuardCertManager{
 				Enabled:   ptr.To(true),

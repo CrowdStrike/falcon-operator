@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -10,12 +11,24 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 )
+
+// validClusterGuard returns a FalconClusterGuard that passes the falconSecret validation, so a test of another field
+// is not rejected for the credentials.
+func validClusterGuard(name string) *falconv1alpha1.FalconClusterGuard {
+	return &falconv1alpha1.FalconClusterGuard{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: falconv1alpha1.FalconClusterGuardSpec{
+			FalconSecret: falconv1alpha1.FalconSecret{Enabled: true, Namespace: "falcon-secrets", SecretName: "falcon-secret"},
+		},
+	}
+}
 
 var _ = Describe("FalconClusterGuard Controller", func() {
 	Context("When reconciling a resource", func() {
@@ -41,7 +54,10 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 						Name:      resourceName,
 						Namespace: resourceNamespace,
 					},
-					// TODO(user): Specify other spec details if needed.
+					// A private registry needs no Falcon API credentials, so admission accepts it without a falconSecret.
+					Spec: falconv1alpha1.FalconClusterGuardSpec{
+						Registry: falconv1alpha1.FalconClusterGuardRegistrySpec{Type: falconv1alpha1.RegistryTypeFalconClusterGuardPrivate},
+					},
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			}
@@ -78,9 +94,7 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 		ctx := context.Background()
 
 		newClusterGuard := func(name string, proxy falconv1alpha1.FalconClusterGuardGuardianProxy) *falconv1alpha1.FalconClusterGuard {
-			resource := &falconv1alpha1.FalconClusterGuard{
-				ObjectMeta: metav1.ObjectMeta{Name: name},
-			}
+			resource := validClusterGuard(name)
 			resource.Spec.NodeSensor.Guardian.Proxy = proxy
 			return resource
 		}
@@ -121,9 +135,7 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 		ctx := context.Background()
 
 		newClusterGuard := func(name string, cm falconv1alpha1.FalconClusterGuardCertManager) *falconv1alpha1.FalconClusterGuard {
-			resource := &falconv1alpha1.FalconClusterGuard{
-				ObjectMeta: metav1.ObjectMeta{Name: name},
-			}
+			resource := validClusterGuard(name)
 			resource.Spec.CertManager = cm
 			return resource
 		}
@@ -179,9 +191,7 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 		ctx := context.Background()
 
 		newClusterGuard := func(name string, gke *bool, pc falconv1alpha1.FalconClusterGuardPriorityClassConfig) *falconv1alpha1.FalconClusterGuard {
-			resource := &falconv1alpha1.FalconClusterGuard{
-				ObjectMeta: metav1.ObjectMeta{Name: name},
-			}
+			resource := validClusterGuard(name)
 			resource.Spec.NodeSensor.GKE.Enabled = gke
 			resource.Spec.NodeSensor.PriorityClass = pc
 			return resource
@@ -220,9 +230,7 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 		ctx := context.Background()
 
 		newClusterGuard := func(name string, containerPort, watcherPort *int32) *falconv1alpha1.FalconClusterGuard {
-			resource := &falconv1alpha1.FalconClusterGuard{
-				ObjectMeta: metav1.ObjectMeta{Name: name},
-			}
+			resource := validClusterGuard(name)
 			resource.Spec.ClusterGuardControllerConfig.ContainerPort = containerPort
 			resource.Spec.ClusterGuardControllerConfig.WatcherPort = watcherPort
 			return resource
@@ -251,18 +259,14 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 		ctx := context.Background()
 
 		It("should default the build stage to release", func() {
-			resource := &falconv1alpha1.FalconClusterGuard{
-				ObjectMeta: metav1.ObjectMeta{Name: "build-stage-default"},
-			}
+			resource := validClusterGuard("build-stage-default")
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			Expect(resource.Spec.Internal.BuildStage).To(Equal(falconv1alpha1.BuildStageRelease))
 			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
 		})
 
 		It("should accept the stage build stage", func() {
-			resource := &falconv1alpha1.FalconClusterGuard{
-				ObjectMeta: metav1.ObjectMeta{Name: "build-stage-stage"},
-			}
+			resource := validClusterGuard("build-stage-stage")
 			resource.Spec.Internal.BuildStage = falconv1alpha1.BuildStageStage
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			Expect(resource.Spec.Internal.BuildStage).To(Equal(falconv1alpha1.BuildStageStage))
@@ -270,9 +274,7 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 		})
 
 		It("should reject an unknown build stage", func() {
-			resource := &falconv1alpha1.FalconClusterGuard{
-				ObjectMeta: metav1.ObjectMeta{Name: "build-stage-unknown"},
-			}
+			resource := validClusterGuard("build-stage-unknown")
 			resource.Spec.Internal.BuildStage = "nightly"
 			err := k8sClient.Create(ctx, resource)
 			Expect(err).To(HaveOccurred())
@@ -284,7 +286,9 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 		ctx := context.Background()
 
 		// Unstructured so values the Go types cannot express (string ports, day durations) reach the API server.
+		// The falconSecret satisfies the credentials validation, so only the value under test can be rejected.
 		newClusterGuard := func(name string, spec map[string]interface{}) *unstructured.Unstructured {
+			spec["falconSecret"] = map[string]interface{}{"enabled": true, "namespace": "falcon-secrets", "secretName": "falcon-secret"}
 			resource := &unstructured.Unstructured{Object: map[string]interface{}{"spec": spec}}
 			resource.SetGroupVersionKind(falconv1alpha1.GroupVersion.WithKind("FalconClusterGuard"))
 			resource.SetName(name)
@@ -318,9 +322,7 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 		)
 
 		It("should accept valid quantities and durations", func() {
-			resource := &falconv1alpha1.FalconClusterGuard{
-				ObjectMeta: metav1.ObjectMeta{Name: "format-valid"},
-			}
+			resource := validClusterGuard("format-valid")
 			resource.Spec.NodeSensor.CleanupTimeout = &metav1.Duration{Duration: 90 * time.Minute}
 			resource.Spec.NodeSensor.SensorResources = falconv1alpha1.FalconClusterGuardResources{
 				Limits:   falconv1alpha1.FalconClusterGuardResourceList{CPU: "1", Memory: "1024Mi"},
@@ -331,5 +333,98 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
 		})
+	})
+
+	Context("When validating the falconSecret requirement", func() {
+		ctx := context.Background()
+
+		// Unstructured so fields left out of the manifest take their CRD defaults, as they do from kubectl apply.
+		newClusterGuard := func(name string, spec map[string]interface{}) *unstructured.Unstructured {
+			resource := &unstructured.Unstructured{Object: map[string]interface{}{"spec": spec}}
+			resource.SetGroupVersionKind(falconv1alpha1.GroupVersion.WithKind("FalconClusterGuard"))
+			resource.SetName(name)
+			return resource
+		}
+		falconSecret := func(enabled bool) map[string]interface{} {
+			return map[string]interface{}{"enabled": enabled, "namespace": "falcon-secrets", "secretName": "falcon-secret"}
+		}
+		private := map[string]interface{}{"type": "private"}
+
+		DescribeTable("should reject a missing falconSecret when the Falcon API is needed",
+			func(name string, spec map[string]interface{}) {
+				err := k8sClient.Create(ctx, newClusterGuard(name, spec))
+				Expect(err).To(HaveOccurred())
+				Expect(errors.IsInvalid(err)).To(BeTrue(), err.Error())
+				Expect(err.Error()).To(ContainSubstring("falconSecret.enabled must be true"))
+			},
+			Entry("everything defaulted (crowdstrike registry)", "secret-defaults", map[string]interface{}{}),
+			Entry("explicit crowdstrike registry", "secret-crowdstrike", map[string]interface{}{"registry": map[string]interface{}{"type": "crowdstrike"}}),
+			Entry("crowdstrike registry with falconSecret disabled", "secret-disabled",
+				map[string]interface{}{"falconSecret": falconSecret(false)}),
+			Entry("private registry with the image analyzer", "secret-private-iar",
+				map[string]interface{}{"registry": private, "imageAnalyzer": map[string]interface{}{"enabled": true}}),
+		)
+
+		DescribeTable("should accept a configuration that does not need the Falcon API or provides the falconSecret",
+			func(name string, spec map[string]interface{}) {
+				resource := newClusterGuard(name, spec)
+				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+				Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+			},
+			Entry("private registry without a falconSecret", "secret-private", map[string]interface{}{"registry": private}),
+			Entry("private registry with the image analyzer disabled", "secret-private-iar-off",
+				map[string]interface{}{"registry": private, "imageAnalyzer": map[string]interface{}{"enabled": false}}),
+			Entry("crowdstrike registry with a falconSecret", "secret-enabled", map[string]interface{}{"falconSecret": falconSecret(true)}),
+			Entry("private registry with the image analyzer and a falconSecret", "secret-private-iar-secret",
+				map[string]interface{}{"registry": private, "imageAnalyzer": map[string]interface{}{"enabled": true}, "falconSecret": falconSecret(true)}),
+		)
+
+		DescribeTable("should reject an enabled falconSecret that does not name a secret",
+			func(name string, secret map[string]interface{}) {
+				err := k8sClient.Create(ctx, newClusterGuard(name, map[string]interface{}{"registry": private, "falconSecret": secret}))
+				Expect(err).To(HaveOccurred())
+				Expect(errors.IsInvalid(err)).To(BeTrue(), err.Error())
+				Expect(err.Error()).To(ContainSubstring("falconSecret.namespace and falconSecret.secretName are required"))
+			},
+			Entry("no namespace", "secret-no-namespace", map[string]interface{}{"enabled": true, "secretName": "falcon-secret"}),
+			Entry("no secretName", "secret-no-name", map[string]interface{}{"enabled": true, "namespace": "falcon-secrets"}),
+			Entry("empty namespace", "secret-empty-namespace",
+				map[string]interface{}{"enabled": true, "namespace": "", "secretName": "falcon-secret"}),
+		)
+
+		It("should accept a disabled falconSecret without a name", func() {
+			resource := newClusterGuard("secret-disabled-unnamed", map[string]interface{}{"registry": private, "falconSecret": map[string]interface{}{"enabled": false}})
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+		})
+
+		// kubectl validates strictly by default and the server prunes the fields otherwise, so a credential in the
+		// manifest is either refused or dropped, and never stored.
+		DescribeTable("should refuse or drop inline credentials, which FalconClusterGuard no longer has fields for",
+			func(name string, spec map[string]interface{}, secret string) {
+				spec["registry"] = private
+
+				err := k8sClient.Create(ctx, newClusterGuard(name+"-strict", spec), client.FieldValidation("Strict"))
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("unknown field"))
+
+				resource := newClusterGuard(name, spec)
+				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+				stored, err := json.Marshal(resource.Object)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(stored)).NotTo(ContainSubstring(secret))
+				Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+			},
+			Entry("falcon_api.client_id", "inline-client-id",
+				map[string]interface{}{"falcon_api": map[string]interface{}{"client_id": "inline-secret-value"}}, "inline-secret-value"),
+			Entry("falcon_api.client_secret", "inline-client-secret",
+				map[string]interface{}{"falcon_api": map[string]interface{}{"client_secret": "inline-secret-value"}}, "inline-secret-value"),
+			Entry("falcon.provisioning_token", "inline-token",
+				map[string]interface{}{"falcon": map[string]interface{}{"provisioning_token": "abcd1234"}}, "abcd1234"),
+			Entry("controller.falcon.provisioning_token", "inline-controller-token",
+				map[string]interface{}{"controller": map[string]interface{}{"falcon": map[string]interface{}{"provisioning_token": "abcd1234"}}}, "abcd1234"),
+			Entry("nodeSensor.falcon.provisioning_token", "inline-node-token",
+				map[string]interface{}{"nodeSensor": map[string]interface{}{"falcon": map[string]interface{}{"provisioning_token": "abcd1234"}}}, "abcd1234"),
+		)
 	})
 })
