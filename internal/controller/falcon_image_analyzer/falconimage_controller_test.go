@@ -345,7 +345,7 @@ var _ = Describe("FalconImageAnalyzer controller", func() {
 
 				Expect(recorder.Events).To(HaveLen(1))
 				event := <-recorder.Events
-				Expect(event).To(ContainSubstring("Warning DeprecatedInlineSecret"))
+				Expect(event).To(ContainSubstring("Warning DeprecatedInlineValue"))
 				Expect(event).To(ContainSubstring("spec.falcon_api.client_id"))
 				Expect(event).To(ContainSubstring("spec.falcon_api.client_secret"))
 				Expect(event).To(ContainSubstring("falconSecret"))

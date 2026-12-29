@@ -36,7 +36,7 @@ func TestWarnDeprecatedFields_NamesChildSpecFields(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("events = %v, want exactly one", got)
 	}
-	for _, want := range []string{"Warning DeprecatedInlineSecret", "spec.falcon_api.client_secret", "spec.falconNodeSensor.falcon.provisioning_token", "falconSecret"} {
+	for _, want := range []string{"Warning DeprecatedInlineValue", "spec.falcon_api.client_secret", "spec.falconNodeSensor.falcon.provisioning_token", "falconSecret"} {
 		if !strings.Contains(got[0], want) {
 			t.Errorf("event %q does not contain %q", got[0], want)
 		}

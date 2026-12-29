@@ -30,6 +30,15 @@ Falcon Operator introduces the FalconNodeSensor Custom Resource (CR) to the clus
 > * Falcon Images Download: **Read**
 > * Sensor Download: **Read**
 
+Create the Falcon secret before you apply the FalconNodeSensor. See [Falcon Secret Settings](#falcon-secret-settings) for all supported keys:
+
+```bash
+kubectl create namespace $FALCON_SECRET_NAMESPACE
+kubectl create secret generic falcon-secret -n $FALCON_SECRET_NAMESPACE \
+--from-literal=falcon-client-id=$FALCON_CLIENT_ID \
+--from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET
+```
+
 Example:
 ```yaml
 apiVersion: falcon.crowdstrike.com/v1alpha1
@@ -37,13 +46,18 @@ kind: FalconNodeSensor
 metadata:
   name: falcon-node-sensor
 spec:
+  falconSecret:
+    enabled: true
+    namespace: PLEASE_FILL_IN
+    secretName: PLEASE_FILL_IN
   falcon_api:
-    client_id: PLEASE_FILL_IN
-    client_secret: PLEASE_FILL_IN
     cloud_region: autodiscover
   node: {}
   falcon: {}
 ```
+
+> [!NOTE]
+> Setting `falcon_api.client_id`, `falcon_api.client_secret`, and `falcon.provisioning_token` directly in the resource will be deprecated in the next release. Use [`falconSecret`](#falcon-secret-settings) instead.
 
 ### FalconNodeSensor CR Configuration with Falcon Customer ID (CID) and non-CrowdStrike Registry
 
@@ -65,8 +79,8 @@ spec:
 #### Falcon API Settings
 | Spec                     | Description                                                                                                                                                                                                                          |
 |:-------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| falcon_api.client_id     | (optional) CrowdStrike API Client ID. Deprecated: stored in plain text; use [`falconSecret`](#falcon-secret-settings). |
-| falcon_api.client_secret | (optional) CrowdStrike API Client Secret. Deprecated: stored in plain text; use [`falconSecret`](#falcon-secret-settings). |
+| falcon_api.client_id     | (optional) CrowdStrike API Client ID. Will be deprecated in the next release; use [`falconSecret`](#falcon-secret-settings). |
+| falcon_api.client_secret | (optional) CrowdStrike API Client Secret. Will be deprecated in the next release; use [`falconSecret`](#falcon-secret-settings). |
 | falcon_api.cloud_region  | (optional) CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, us-3, eu-1, us-gov-1, us-gov-2);<br> Falcon API credentials or [Falcon Secret with credentials](#falcon-secret-settings) are required if `cloud_region: autodiscover`;<br> `autodiscover` cannot be used for us-gov-1 or us-gov-2                                                                                                                                                                      |
 | falcon_api.cid           | (optional) CrowdStrike Falcon CID API override; Required for us-gov-2                                                                                                                                                                                           |
 
@@ -109,7 +123,7 @@ spec:
 | falcon.aph                | (optional)  The application proxy host to use for Falcon sensor proxy configuration.                                                                                                                                         |
 | falcon.app                | (optional)  The application proxy port to use for Falcon sensor proxy configuration.                                                                                                                                         |
 | falcon.billing            | (optional)  Utilize default or Pay-As-You-Go billing.                                                                                                                                                                        |
-| falcon.provisioning_token | (optional) Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID). Deprecated: stored in plain text; use [`falconSecret`](#falcon-secret-settings). |
+| falcon.provisioning_token | (optional) Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID). Will be deprecated in the next release; use [`falconSecret`](#falcon-secret-settings). |
 | falcon.tags               | (optional)  Sensor grouping tags are optional, user-defined identifiers that can used to group and filter hosts. Allowed characters: all alphanumerics, '/', '-', and '_'.                                                   |
 | falcon.trace              | (optional)  Set sensor trace level.                                                                                                                                                                                          |
 | falcon.cloud              | (optional)  CrowdStrike cloud region to specify where the CID resides (`us-1`, `us-2`, `us-3`, `eu-1`, `us-gov-1`, `us-gov-2`)<br><br>**NOTE:** This option is supported by Falcon sensor version 7.28 and above                      |
@@ -170,7 +184,7 @@ See `docs/ADVANCED.md` for more details.
 The operator checks for new releases of Falcon sensor once every 24 hours by default. This can be adjusted by setting the `--sensor-auto-update-interval` command-line flag to any value acceptable by [Golang's ParseDuration](https://pkg.go.dev/time#ParseDuration) function. However, it is strongly recommended that this be left at the default, as each cycle involves queries to the Falcon API and too many could result in throttling.
 
 > [!IMPORTANT]
-> All arguments are optional, but successful deployment requires either **client_id and client_secret or the Falcon cid and image**. When deploying using the CrowdStrike Falcon API, the container image and CID will be fetched from CrowdStrike Falcon API. While in the latter case, the CID and image location is explicitly specified by the user.
+> All arguments are optional, but successful deployment requires either **Falcon API credentials (client ID and client secret, provided with `falconSecret`) or the Falcon cid and image**. When deploying using the CrowdStrike Falcon API, the container image and CID will be fetched from CrowdStrike Falcon API. While in the latter case, the CID and image location is explicitly specified by the user.
 
 ### Auto Proxy Configuration
 

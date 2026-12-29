@@ -106,12 +106,12 @@ spec:
                   client_id:
                     description: |-
                       Falcon OAuth2 API Client ID
-                      Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-id) instead.
+                      Deprecated: will be deprecated in the next release. Use falconSecret (falcon-client-id) instead.
                     type: string
                   client_secret:
                     description: |-
                       Falcon OAuth2 API Client Secret
-                      Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-secret) instead.
+                      Deprecated: will be deprecated in the next release. Use falconSecret (falcon-client-secret) instead.
                     type: string
                   cloud_region:
                     default: autodiscover
@@ -843,7 +843,7 @@ spec:
                       provisioning_token:
                         description: |-
                           Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-                          Deprecated: stored in plain text in the resource. Use falconSecret (falcon-provisioning-token) instead.
+                          Deprecated: will be deprecated in the next release. Use falconSecret (falcon-provisioning-token) instead.
                         pattern: ^[0-9a-fA-F]{8}$
                         type: string
                       tags:
@@ -880,12 +880,12 @@ spec:
                       client_id:
                         description: |-
                           Falcon OAuth2 API Client ID
-                          Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-id) instead.
+                          Deprecated: will be deprecated in the next release. Use falconSecret (falcon-client-id) instead.
                         type: string
                       client_secret:
                         description: |-
                           Falcon OAuth2 API Client Secret
-                          Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-secret) instead.
+                          Deprecated: will be deprecated in the next release. Use falconSecret (falcon-client-secret) instead.
                         type: string
                       cloud_region:
                         default: autodiscover
@@ -3028,7 +3028,7 @@ spec:
                       provisioning_token:
                         description: |-
                           Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-                          Deprecated: stored in plain text in the resource. Use falconSecret (falcon-provisioning-token) instead.
+                          Deprecated: will be deprecated in the next release. Use falconSecret (falcon-provisioning-token) instead.
                         pattern: ^[0-9a-fA-F]{8}$
                         type: string
                       tags:
@@ -3061,12 +3061,12 @@ spec:
                       client_id:
                         description: |-
                           Falcon OAuth2 API Client ID
-                          Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-id) instead.
+                          Deprecated: will be deprecated in the next release. Use falconSecret (falcon-client-id) instead.
                         type: string
                       client_secret:
                         description: |-
                           Falcon OAuth2 API Client Secret
-                          Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-secret) instead.
+                          Deprecated: will be deprecated in the next release. Use falconSecret (falcon-client-secret) instead.
                         type: string
                       cloud_region:
                         default: autodiscover
@@ -3127,7 +3127,7 @@ spec:
                           aidrCollectorApiToken:
                             description: |-
                               AI-DR Collector API token for the Application Collector
-                              Deprecated: stored in plain text in the resource. Use useExistingSecret with aidrSecretName instead.
+                              Deprecated: will be deprecated in the next release. Use useExistingSecret with aidrSecretName instead.
                             type: string
                           aidrCollectorBaseApiUrl:
                             description: AI-DR Collector Base API URL for the Application
@@ -5516,12 +5516,12 @@ spec:
                       client_id:
                         description: |-
                           Falcon OAuth2 API Client ID
-                          Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-id) instead.
+                          Deprecated: will be deprecated in the next release. Use falconSecret (falcon-client-id) instead.
                         type: string
                       client_secret:
                         description: |-
                           Falcon OAuth2 API Client Secret
-                          Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-secret) instead.
+                          Deprecated: will be deprecated in the next release. Use falconSecret (falcon-client-secret) instead.
                         type: string
                       cloud_region:
                         default: autodiscover
@@ -6165,7 +6165,7 @@ spec:
                       provisioning_token:
                         description: |-
                           Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-                          Deprecated: stored in plain text in the resource. Use falconSecret (falcon-provisioning-token) instead.
+                          Deprecated: will be deprecated in the next release. Use falconSecret (falcon-provisioning-token) instead.
                         pattern: ^[0-9a-fA-F]{8}$
                         type: string
                       tags:
@@ -6202,12 +6202,12 @@ spec:
                       client_id:
                         description: |-
                           Falcon OAuth2 API Client ID
-                          Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-id) instead.
+                          Deprecated: will be deprecated in the next release. Use falconSecret (falcon-client-id) instead.
                         type: string
                       client_secret:
                         description: |-
                           Falcon OAuth2 API Client Secret
-                          Deprecated: stored in plain text in the resource. Use falconSecret (falcon-client-secret) instead.
+                          Deprecated: will be deprecated in the next release. Use falconSecret (falcon-client-secret) instead.
                         type: string
                       cloud_region:
                         default: autodiscover

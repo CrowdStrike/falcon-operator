@@ -156,7 +156,7 @@ type FalconContainerInjectorTLS struct {
 // +k8s:openapi-gen=true
 type AITapSpec struct {
 	// AI-DR Collector API token for the Application Collector
-	// Deprecated: stored in plain text in the resource. Use useExistingSecret with aidrSecretName instead.
+	// Deprecated: will be deprecated in the next release. Use useExistingSecret with aidrSecretName instead.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="AI-DR Collector API Token",order=1
 	AidrCollectorApiToken string `json:"aidrCollectorApiToken,omitempty"`
 

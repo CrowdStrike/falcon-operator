@@ -518,7 +518,7 @@ var _ = Describe("falcon", Ordered, func() {
 	Context("Falcon Node Sensor", Label("FalconNodeSensor"), func() {
 		manifest := "./config/samples/falcon_v1alpha1_falconnodesensor.yaml"
 		It("should deploy successfully", func() {
-			updateManifestApiCreds(manifest)
+			addFalconSecretToManifest(manifest)
 			nodeConfig.manageCrdInstance(crApply, manifest)
 			nodeConfig.validateCrStatus()
 			nodeConfig.validateDefaultValues()
@@ -527,14 +527,17 @@ var _ = Describe("falcon", Ordered, func() {
 		It("should cleanup successfully", func() {
 			nodeConfig.manageCrdInstance(crDelete, manifest)
 			nodeConfig.validateRunningStatus(shouldBeTerminated)
+			secretConfig.deleteNamespace()
 			nodeConfig.waitForNamespaceDeletion()
+			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
 	Context("Falcon Node Sensor - GKE Autopilot", Label("FalconNodeSensor"), func() {
 		manifest := "./config/samples/falcon_v1alpha1_falconnodesensor-gke-autopilot.yaml"
 		It("should deploy successfully", func() {
-			updateManifestApiCreds(manifest)
+			// GKE Autopilot requires the secret to be named falcon-node-sensor-secret, which the sample already sets
+			addNamedFalconSecretToManifest(manifest, "falcon-node-sensor-secret", false)
 			nodeConfig.manageCrdInstance(crApply, manifest)
 			nodeConfig.validateCrStatus()
 			nodeConfig.validateInitContainerReadOnlyRootFilesystem()
@@ -543,14 +546,16 @@ var _ = Describe("falcon", Ordered, func() {
 		It("should cleanup successfully", func() {
 			nodeConfig.manageCrdInstance(crDelete, manifest)
 			nodeConfig.validateRunningStatus(shouldBeTerminated)
+			secretConfig.deleteNamespace()
 			nodeConfig.waitForNamespaceDeletion()
+			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
 	Context("Falcon Admission Controller", Label("FalconAdmission"), func() {
 		manifest := "./config/samples/falcon_v1alpha1_falconadmission.yaml"
 		It("should deploy successfully", func() {
-			updateManifestApiCreds(manifest)
+			addFalconSecretToManifest(manifest)
 			kacConfig.manageCrdInstance(crApply, manifest)
 			kacConfig.validateRunningStatus(shouldBeRunning)
 			kacConfig.validateCrStatus()
@@ -562,7 +567,7 @@ var _ = Describe("falcon", Ordered, func() {
 	Context("Falcon Admission Controller", Label("FalconAdmission"), func() {
 		It("should manage falcon-kac-meta configMap changes successfully", func() {
 			manifest := "./config/samples/falcon_v1alpha1_falconadmission_custom_clustername.yaml"
-			updateManifestApiCreds(manifest)
+			addFalconSecretToManifest(manifest)
 
 			By("update with a clustom clusterName")
 			EventuallyWithOffset(1, func() error {
@@ -592,7 +597,9 @@ var _ = Describe("falcon", Ordered, func() {
 		It("should cleanup successfully", func() {
 			kacConfig.manageCrdInstance(crDelete, manifest)
 			kacConfig.validateRunningStatus(shouldBeTerminated)
+			secretConfig.deleteNamespace()
 			kacConfig.waitForNamespaceDeletion()
+			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
@@ -604,7 +611,7 @@ var _ = Describe("falcon", Ordered, func() {
 		})
 		manifest := "./config/samples/falcon_v1alpha1_falconcontainer.yaml"
 		It("should deploy successfully", func() {
-			updateManifestApiCreds(manifest)
+			addFalconSecretToManifest(manifest)
 			sidecarConfig.manageCrdInstance(crApply, manifest)
 			sidecarConfig.validateRunningStatus(shouldBeRunning)
 			sidecarConfig.validateCrStatus()
@@ -614,7 +621,9 @@ var _ = Describe("falcon", Ordered, func() {
 		It("should cleanup successfully", func() {
 			sidecarConfig.manageCrdInstance(crDelete, manifest)
 			sidecarConfig.validateRunningStatus(shouldBeTerminated)
+			secretConfig.deleteNamespace()
 			sidecarConfig.waitForNamespaceDeletion()
+			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
@@ -649,8 +658,8 @@ var _ = Describe("falcon", Ordered, func() {
 		})
 		manifest := "./config/samples/falcon_v1alpha1_falconcontainer-with-aitap.yaml"
 		It("should deploy successfully", func() {
-			updateManifestApiCreds(manifest)
-			updateManifestWithAITapToken(manifest)
+			addFalconSecretToManifest(manifest)
+			createAITapSecret(manifest)
 			updateManifestWithAITapBaseURL(manifest)
 			sidecarConfig.manageCrdInstance(crApply, manifest)
 			sidecarConfig.validateRunningStatus(shouldBeRunning)
@@ -661,7 +670,10 @@ var _ = Describe("falcon", Ordered, func() {
 		It("should cleanup successfully", func() {
 			sidecarConfig.manageCrdInstance(crDelete, manifest)
 			sidecarConfig.validateRunningStatus(shouldBeTerminated)
+			deleteAITapSecret()
+			secretConfig.deleteNamespace()
 			sidecarConfig.waitForNamespaceDeletion()
+			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
@@ -1457,11 +1469,12 @@ var _ = Describe("falcon", Ordered, func() {
 		restoreOperatorEnv := func() {}
 
 		// newAdmission returns the sample FalconAdmission configured as in an isolated environment:
-		// no Falcon API credentials and an explicit CID
+		// no Falcon API credentials, no falconSecret and an explicit CID
 		newAdmission := func() *falconv1alpha1.FalconAdmission {
 			var admission falconv1alpha1.FalconAdmission
 			ExpectWithOffset(1, loadManifest(manifest, &admission)).To(Succeed())
 			admission.Spec.FalconAPI = nil
+			admission.Spec.FalconSecret = falconv1alpha1.FalconSecret{}
 			admission.Spec.Falcon.CID = &fakeCID
 			return &admission
 		}
@@ -1502,14 +1515,13 @@ var _ = Describe("falcon", Ordered, func() {
 			if clientID == "" || clientSecret == "" {
 				Skip("FALCON_CLIENT_ID and FALCON_CLIENT_SECRET are required")
 			}
+			_, err := ensureFalconSecret()
+			Expect(err).NotTo(HaveOccurred())
 
 			admission := newAdmission()
 			admission.Spec.Falcon.CID = nil
-			admission.Spec.FalconAPI = &falconv1alpha1.FalconAPI{
-				ClientId:     clientID,
-				ClientSecret: clientSecret,
-				CloudRegion:  "autodiscover",
-			}
+			admission.Spec.FalconAPI = &falconv1alpha1.FalconAPI{CloudRegion: "autodiscover"}
+			admission.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: falconSecretNamespace, SecretName: falconSecretName}
 			Expect(applyManifest(admission, kacConfig.namespace)).To(Succeed())
 			kacConfig.validateWorkloadImage(And(ContainSubstring("crowdstrike.com/"), Not(Equal(bundledImage))))
 		})
@@ -1577,13 +1589,14 @@ var _ = Describe("falcon", Ordered, func() {
 		restoreOperatorEnv := func() {}
 
 		// newContainer returns the sample FalconContainer configured as in an isolated environment:
-		// no Falcon API credentials and an explicit CID. Default namespace injection is disabled because
+		// no Falcon API credentials, no falconSecret and an explicit CID. Default namespace injection is disabled because
 		// the injector webhook fails closed, so an injector that cannot pull its image would block pod
 		// creation in every namespace.
 		newContainer := func() *falconv1alpha1.FalconContainer {
 			var container falconv1alpha1.FalconContainer
 			ExpectWithOffset(1, loadManifest(manifest, &container)).To(Succeed())
 			container.Spec.FalconAPI = nil
+			container.Spec.FalconSecret = falconv1alpha1.FalconSecret{}
 			container.Spec.Falcon.CID = &fakeCID
 			container.Spec.Injector.DisableDefaultNSInjection = true
 			return &container
@@ -1629,14 +1642,13 @@ var _ = Describe("falcon", Ordered, func() {
 			if clientID == "" || clientSecret == "" {
 				Skip("FALCON_CLIENT_ID and FALCON_CLIENT_SECRET are required")
 			}
+			_, err := ensureFalconSecret()
+			Expect(err).NotTo(HaveOccurred())
 
 			container := newContainer()
 			container.Spec.Falcon.CID = nil
-			container.Spec.FalconAPI = &falconv1alpha1.FalconAPI{
-				ClientId:     clientID,
-				ClientSecret: clientSecret,
-				CloudRegion:  "autodiscover",
-			}
+			container.Spec.FalconAPI = &falconv1alpha1.FalconAPI{CloudRegion: "autodiscover"}
+			container.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: falconSecretNamespace, SecretName: falconSecretName}
 			Expect(applyManifest(container, sidecarConfig.namespace)).To(Succeed())
 			sidecarConfig.validateWorkloadImage(And(ContainSubstring("crowdstrike.com/"), Not(Equal(bundledImage))))
 		})
@@ -1666,13 +1678,14 @@ var _ = Describe("falcon", Ordered, func() {
 		restoreOperatorEnv := func() {}
 
 		// newNodeSensor returns the sample FalconNodeSensor configured as in an isolated environment:
-		// no Falcon API credentials and an explicit CID. Node cleanup is disabled because the cleanup
+		// no Falcon API credentials, no falconSecret and an explicit CID. Node cleanup is disabled because the cleanup
 		// DaemonSet runs the sensor image and the operator waits for its pods before removing the finalizer,
 		// so deleting a FalconNodeSensor with an image that cannot be pulled would never finish.
 		newNodeSensor := func() *falconv1alpha1.FalconNodeSensor {
 			var nodeSensor falconv1alpha1.FalconNodeSensor
 			ExpectWithOffset(1, loadManifest(manifest, &nodeSensor)).To(Succeed())
 			nodeSensor.Spec.FalconAPI = nil
+			nodeSensor.Spec.FalconSecret = falconv1alpha1.FalconSecret{}
 			nodeSensor.Spec.Falcon.CID = &fakeCID
 			disableCleanup := true
 			nodeSensor.Spec.Node.NodeCleanup = &disableCleanup
@@ -1715,15 +1728,14 @@ var _ = Describe("falcon", Ordered, func() {
 			if clientID == "" || clientSecret == "" {
 				Skip("FALCON_CLIENT_ID and FALCON_CLIENT_SECRET are required")
 			}
+			_, err := ensureFalconSecret()
+			Expect(err).NotTo(HaveOccurred())
 
 			// The real sensor image is pulled, so node cleanup can run and remove the sensor from the node
 			nodeSensor := newNodeSensor()
 			nodeSensor.Spec.Falcon.CID = nil
-			nodeSensor.Spec.FalconAPI = &falconv1alpha1.FalconAPI{
-				ClientId:     clientID,
-				ClientSecret: clientSecret,
-				CloudRegion:  "autodiscover",
-			}
+			nodeSensor.Spec.FalconAPI = &falconv1alpha1.FalconAPI{CloudRegion: "autodiscover"}
+			nodeSensor.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: falconSecretNamespace, SecretName: falconSecretName}
 			enableCleanup := false
 			nodeSensor.Spec.Node.NodeCleanup = &enableCleanup
 			Expect(applyManifest(nodeSensor, nodeConfig.namespace)).To(Succeed())
