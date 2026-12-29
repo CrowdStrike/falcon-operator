@@ -19,6 +19,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -90,6 +92,127 @@ var _ = Describe("FalconContainer controller", func() {
 			}
 
 			_ = k8sClient.Delete(ctx, &testNamespace)
+		})
+
+		Context("with a deprecation event recorder", func() {
+			const clientSecret = "inline-client-secret-value"
+			const provisioningToken = "0123abcd"
+			const aidrToken = "inline-aidr-token-value"
+
+			var reconciler *FalconContainerReconciler
+			var recorder *events.FakeRecorder
+			var cancelTracker func()
+
+			reconcileContainer := func(times int) {
+				for range times {
+					_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: containerNamespacedName})
+					Expect(err).To(Not(HaveOccurred()))
+				}
+			}
+
+			newContainer := func() *falconv1alpha1.FalconContainer {
+				return &falconv1alpha1.FalconContainer{
+					ObjectMeta: metav1.ObjectMeta{Name: SidecarSensorName, Namespace: testNamespace.Name},
+					Spec: falconv1alpha1.FalconContainerSpec{
+						InstallNamespace: testNamespace.Name,
+						Falcon:           falconv1alpha1.FalconSensor{CID: &falconCID},
+						Image:            &containerImage,
+						Registry:         falconv1alpha1.RegistrySpec{Type: "crowdstrike"},
+					},
+				}
+			}
+
+			BeforeEach(func() {
+				tracker, cancel := sensorversion.NewTestTracker()
+				cancelTracker = cancel
+				recorder = events.NewFakeRecorder(10)
+				reconciler = &FalconContainerReconciler{
+					Client:   k8sClient,
+					Reader:   k8sReader,
+					Scheme:   k8sClient.Scheme(),
+					Recorder: recorder,
+					tracker:  tracker,
+				}
+			})
+
+			AfterEach(func() {
+				cancelTracker()
+			})
+
+			It("warns once about the inline credentials without leaking their values", func() {
+				falconContainer := newContainer()
+				falconContainer.Spec.FalconAPI = &falconv1alpha1.FalconAPI{ClientId: "inline-client-id", ClientSecret: clientSecret}
+				falconContainer.Spec.Falcon.PToken = provisioningToken
+				Expect(k8sClient.Create(ctx, falconContainer)).To(Succeed())
+
+				reconcileContainer(3)
+
+				Expect(recorder.Events).To(HaveLen(1))
+				event := <-recorder.Events
+				Expect(event).To(ContainSubstring("Warning DeprecatedInlineSecret"))
+				Expect(event).To(ContainSubstring("spec.falcon_api.client_secret"))
+				Expect(event).To(ContainSubstring("spec.falcon.provisioning_token"))
+				Expect(event).To(ContainSubstring("falconSecret"))
+				Expect(event).NotTo(ContainSubstring(clientSecret))
+				Expect(event).NotTo(ContainSubstring(provisioningToken))
+			})
+
+			It("warns about the AI-DR collector token and points to useExistingSecret", func() {
+				falconContainer := newContainer()
+				falconContainer.Spec.Injector.AITap.AidrCollectorApiToken = aidrToken
+				Expect(k8sClient.Create(ctx, falconContainer)).To(Succeed())
+
+				reconcileContainer(3)
+
+				Expect(recorder.Events).To(HaveLen(1))
+				event := <-recorder.Events
+				Expect(event).To(ContainSubstring("spec.injector.aitap.aidrCollectorApiToken"))
+				Expect(event).To(ContainSubstring("useExistingSecret"))
+				Expect(event).NotTo(ContainSubstring(aidrToken))
+			})
+
+			It("does not warn when the credentials come from falconSecret", func() {
+				const secretName = "falcon-credentials"
+				Expect(k8sClient.Create(ctx, &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: testNamespace.Name},
+					Type:       corev1.SecretTypeOpaque,
+					StringData: map[string]string{
+						"falcon-client-id":          "secret-client-id",
+						"falcon-client-secret":      clientSecret,
+						"falcon-cid":                falconCID,
+						"falcon-provisioning-token": provisioningToken,
+					},
+				})).To(Succeed())
+				falconContainer := newContainer()
+				falconContainer.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: testNamespace.Name, SecretName: secretName}
+				Expect(k8sClient.Create(ctx, falconContainer)).To(Succeed())
+
+				reconcileContainer(4)
+
+				By("Checking the Secret values were injected, so the warning had the chance to fire on them")
+				sensitive := &corev1.Secret{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: injectorConfigMapName + "-secret", Namespace: testNamespace.Name}, sensitive)).To(Succeed())
+				Expect(string(sensitive.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"])).To(Equal(provisioningToken))
+				Expect(recorder.Events).To(BeEmpty())
+			})
+
+			It("does not warn when the FalconContainer is owned by a FalconDeployment", func() {
+				falconContainer := newContainer()
+				falconContainer.Spec.Falcon.PToken = provisioningToken
+				falconContainer.OwnerReferences = []metav1.OwnerReference{{
+					APIVersion:         falconv1alpha1.GroupVersion.String(),
+					Kind:               "FalconDeployment",
+					Name:               "deployment",
+					UID:                "5b0b6b43-0b0f-4f4e-9d2c-2f3d4b6f6a11",
+					Controller:         ptr.To(true),
+					BlockOwnerDeletion: ptr.To(true),
+				}}
+				Expect(k8sClient.Create(ctx, falconContainer)).To(Succeed())
+
+				reconcileContainer(3)
+
+				Expect(recorder.Events).To(BeEmpty())
+			})
 		})
 
 		It("should successfully reconcile a custom resource for FalconContainer", func() {

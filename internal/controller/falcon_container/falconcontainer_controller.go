@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -38,8 +39,10 @@ type FalconContainerReconciler struct {
 	Scheme          *runtime.Scheme
 	RestConfig      *rest.Config
 	OpenShift       bool
+	Recorder        events.EventRecorder
 	reconcileObject func(client.Object)
 	tracker         sensorversion.Tracker
+	deprecations    k8sutils.DeprecationWarner
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -114,6 +117,11 @@ func (r *FalconContainerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 		return ctrl.Result{}, err
 	}
+
+	// Must run before injectFalconSecretData, which overwrites these fields with the falconSecret values.
+	r.deprecations.Warn(r.Recorder, falconContainer, append(
+		k8sutils.InlineSecretFields(falconContainer.Spec.FalconAPI, &falconContainer.Spec.Falcon),
+		k8sutils.AITapInlineSecretFields(falconContainer.Spec.Injector.AITap)...))
 
 	if len(falconContainer.Status.Conditions) == 0 {
 		err := r.StatusUpdate(ctx, req, log, falconContainer, falconv1alpha1.ConditionPending,

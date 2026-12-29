@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -41,8 +42,10 @@ type FalconNodeSensorReconciler struct {
 	Reader          client.Reader
 	Log             logr.Logger
 	Scheme          *runtime.Scheme
+	Recorder        events.EventRecorder
 	reconcileObject func(client.Object)
 	tracker         sensorversion.Tracker
+	deprecations    k8sutils.DeprecationWarner
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -86,6 +89,7 @@ func (r *FalconNodeSensorReconciler) GetK8sReader() client.Reader {
 //+kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
 //+kubebuilder:rbac:groups="rbac.authorization.k8s.io",resources=clusterrolebindings,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups="security.openshift.io",resources=securitycontextconstraints,resourceNames=privileged,verbs=use
+//+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 //+kubebuilder:rbac:groups="scheduling.k8s.io",resources=priorityclasses,verbs=get;list;watch;create;delete;update
 //+kubebuilder:rbac:groups="",resources=pods;services;nodes;daemonsets;replicasets;deployments;jobs;ingresses;cronjobs;persistentvolumes,verbs=get;watch;list
 
@@ -117,6 +121,9 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		logger.Error(err, "Failed to get FalconNodeSensor")
 		return ctrl.Result{}, err
 	}
+
+	// Must run before injectFalconSecretData, which overwrites these fields with the falconSecret values.
+	r.deprecations.Warn(r.Recorder, nodesensor, k8sutils.InlineSecretFields(nodesensor.Spec.FalconAPI, &nodesensor.Spec.Falcon.FalconSensor))
 
 	if nodesensor.Spec.Node.Backend != "" {
 		logger.V(1).Info("FalconNodeSensor backend field is deprecated and will be ignored; It may be removed in a future sensor release.", "backend", nodesensor.Spec.Node.Backend)

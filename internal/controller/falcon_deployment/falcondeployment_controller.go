@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -22,6 +23,7 @@ import (
 
 	"dario.cat/mergo"
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
+	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/falcon-operator/version"
 	"github.com/go-logr/logr"
@@ -35,6 +37,15 @@ type FalconDeploymentReconciler struct {
 	Reader    client.Reader
 	Scheme    *runtime.Scheme
 	OpenShift bool
+	Recorder  events.EventRecorder
+
+	deprecations k8sutils.DeprecationWarner
+}
+
+// warnDeprecatedFields warns about credentials stored in the FalconDeployment spec, including the specs it passes to
+// the resources it creates, which do not warn themselves. It must see the spec as read from the API server.
+func (r *FalconDeploymentReconciler) warnDeprecatedFields(fd *falconv1alpha1.FalconDeployment) {
+	r.deprecations.Warn(r.Recorder, fd, k8sutils.FalconDeploymentInlineSecretFields(&fd.Spec))
 }
 
 //+kubebuilder:rbac:groups=falcon.crowdstrike.com,resources=falcondeployments,verbs=get;list;watch;create;update;patch;delete
@@ -84,6 +95,8 @@ func (r *FalconDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		log.Error(err, "Failed to get FalconDeployment resource")
 		return ctrl.Result{}, err
 	}
+
+	r.warnDeprecatedFields(falconDeployment)
 
 	// Let's just set the status as Unknown when no status is available
 	if len(falconDeployment.Status.Conditions) == 0 {
