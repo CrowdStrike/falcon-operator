@@ -16,11 +16,11 @@ To start the FalconImageAnalyzer installation using CrowdStrike API Keys to allo
 > * Falcon Container Image: **Read/Write**
 > * Falcon Images Download: **Read**
 
-Create the Falcon secret in the namespace the FalconImageAnalyzer is installed in (`falcon-iar` by default) before you apply it. See [Falcon Secret Settings](#falcon-secret-settings) for all supported keys:
+Create the Falcon secret before you apply the FalconImageAnalyzer. See [Falcon Secret Settings](#falcon-secret-settings) for all supported keys:
 
 ```bash
-kubectl create namespace falcon-iar
-kubectl create secret generic falcon-secret -n falcon-iar \
+kubectl create namespace $FALCON_SECRET_NAMESPACE
+kubectl create secret generic falcon-secret -n $FALCON_SECRET_NAMESPACE \
 --from-literal=falcon-client-id=$FALCON_CLIENT_ID \
 --from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET
 ```
@@ -107,7 +107,7 @@ spec:
 | Spec                    | Description                                                                                    |
 |:------------------------|:-----------------------------------------------------------------------------------------------|
 | falconSecret.enabled    | Enable reading sensitive Falcon API and Falcon sensor values from k8s secret; Default: `false` |
-| falconSecret.namespace  | Required if `enabled: true`; the namespace of the k8s secret. It must be the `installNamespace` of the FalconImageAnalyzer (`falcon-iar` by default), because pods can only read secrets in their own namespace. Otherwise the resource reports a `FalconSecretNamespace` condition and nothing is deployed. |
+| falconSecret.namespace  | Required if `enabled: true`; k8s namespace with relevant k8s secret                            |
 | falconSecret.secretName | Required if `enabled: true`; name of k8s secret with sensitive Falcon API and sensor values    |
 
 Falcon secret settings are used to read the following sensitive Falcon API and sensor values from an existing k8s secret on your cluster.
@@ -116,10 +116,6 @@ Falcon secret settings are used to read the following sensitive Falcon API and s
 > When Falcon Secret is enabled, ALL spec parameters in the list of [secret keys](#secret-keys) will be overwritten.
 > If a key/value does not exist in your k8s secret, the value will be overwritten as an empty string.
 
-The pods read the secret you create directly, so the operator does not copy its values into a ConfigMap or into a secret of its own. The Image Analyzer reads `falcon-client-id` and `falcon-client-secret` from it, both required, as `AGENT_CLIENT_ID` and `AGENT_CLIENT_SECRET`; the CID is read by the operator only. The operator records the secret's `resourceVersion` on the pod template: when you update the secret, for example to rotate the client secret, the pods restart on their own and pick up the new value. Editing the secret before the resource exists, or creating it afterwards, is also picked up.
-
-If the secret is missing, is in another namespace, or lacks a required key, the resource reports the reason in its `Failed` condition (`FalconSecretNotFound`, `FalconSecretNamespace`, or `FalconSecretInvalid`), names the secret and key but never a value, and nothing is deployed or restarted until you fix it.
-
 ##### Secret Keys
 | Secret Key                | Description                                                 |
 |:--------------------------|:------------------------------------------------------------|
@@ -127,9 +123,9 @@ If the secret is missing, is in another namespace, or lacks a required key, the 
 | falcon-client-secret      | Replaces [`falcon_api.client_secret`](#falcon-api-settings) |
 | falcon-cid                | Replaces [`falcon_api.cid`](#falcon-api-settings)           |
 
-Example of creating the k8s secret with the Falcon values, in the namespace the FalconImageAnalyzer is installed in:
+Example of creating k8s secret with sensitive Falcon values:
 ```bash
-kubectl create secret generic falcon-secret -n falcon-iar \
+kubectl create secret generic falcon-secrets -n $FALCON_SECRET_NAMESPACE \
 --from-literal=falcon-client-id=$FALCON_CLIENT_ID \
 --from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET \
 --from-literal=falcon-cid=$FALCON_CID \
