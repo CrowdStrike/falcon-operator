@@ -135,6 +135,10 @@ func TestSyncSensitiveSecret_RefusesSecretNotControlledByOwner(t *testing.T) {
 	if err == nil {
 		t.Fatal("SyncSensitiveSecret() error = nil, want an error for a Secret the owner does not control")
 	}
+	// The caller reports it on the resource, since the user fixes it, rather than only retrying.
+	if problem := AsFalconSecretProblem(err); problem == nil || problem.Reason != falconv1alpha1.ReasonSecretConflict {
+		t.Errorf("SyncSensitiveSecret() error = %v, want a %s problem", err, falconv1alpha1.ReasonSecretConflict)
+	}
 
 	got := &corev1.Secret{}
 	if err := c.Get(ctx, types.NamespacedName{Name: "falcon-config-secret", Namespace: "falcon-system"}, got); err != nil {

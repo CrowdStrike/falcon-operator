@@ -10,6 +10,7 @@ import (
 	"github.com/crowdstrike/falcon-operator/internal/controller/assets"
 	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/internal/controller/common/sensorversion"
+	"github.com/crowdstrike/falcon-operator/internal/controller/secretwatch"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/falcon-operator/pkg/k8s_utils"
 	"github.com/crowdstrike/falcon-operator/pkg/node"
@@ -31,6 +32,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	clog "sigs.k8s.io/controller-runtime/pkg/log"
@@ -46,16 +48,23 @@ type FalconNodeSensorReconciler struct {
 	reconcileObject func(client.Object)
 	tracker         sensorversion.Tracker
 	deprecations    k8sutils.DeprecationWarner
+	secretProblems  k8sutils.FalconSecretWarner
+	// SecretCache is a metadata-only cache of every Secret. When set, the controller reconciles a resource when the
+	// Secret its falconSecret names is written, so a rotation reaches the pods through the operator's copy.
+	SecretCache cache.Cache
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *FalconNodeSensorReconciler) SetupWithManager(mgr ctrl.Manager, tracker sensorversion.Tracker) error {
-	nodeSensorController, err := ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&falconv1alpha1.FalconNodeSensor{}).
 		Owns(&corev1.ConfigMap{}).
 		Owns(&appsv1.DaemonSet{}).
-		Owns(&corev1.Secret{}).
-		Build(r)
+		Owns(&corev1.Secret{})
+	if r.SecretCache != nil {
+		b = b.WatchesRawSource(secretwatch.Source(r.SecretCache, secretwatch.NodeSensors(mgr.GetClient())))
+	}
+	nodeSensorController, err := b.Build(r)
 	if err != nil {
 		return err
 	}
@@ -220,6 +229,10 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 
 	// The falconSecret values are injected into a copy that only builds the sensor configuration, so they never reach
 	// the FalconNodeSensor this reconciler writes back to the cluster.
+	if stop, err := r.falconSecretReport().Check(ctx, r.Client, r.Reader, req, logger, nodesensor, &nodesensor.Status.Conditions,
+		nodesensor.Spec.FalconSecret); stop || err != nil {
+		return ctrl.Result{}, err
+	}
 	withSecretData := nodesensor
 	if nodesensor.Spec.FalconSecret.Enabled {
 		withSecretData = nodesensor.DeepCopy()
@@ -235,9 +248,8 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 
 	// The Secret must exist before the ConfigMap loses the sensitive keys and before the DaemonSet references it.
 	sensitiveVersion, err := r.handleSensitiveSecret(ctx, config, nodesensor)
-	if err != nil {
-		logger.Error(err, "error handling sensitive secret")
-		return ctrl.Result{}, err
+	if result, err := r.falconSecretReport().Synced(ctx, r.Client, req, logger, nodesensor, &nodesensor.Status.Conditions, err); result != k8sutils.SyncContinue {
+		return result.Result(), err
 	}
 
 	sensorConf, updated, err := r.handleConfigMaps(ctx, config, nodesensor, logger)
@@ -1196,4 +1208,9 @@ func (r *FalconNodeSensorReconciler) injectFalconSecretData(ctx context.Context,
 	logger.Info("injecting Falcon secret data into Spec.Falcon and Spec.FalconAPI - sensitive manifest values will be overwritten with values in k8s secret")
 
 	return k8sutils.InjectFalconSecretData(ctx, r, nodeSensor)
+}
+
+// falconSecretReport reports credential problems on the FalconNodeSensor.
+func (r *FalconNodeSensorReconciler) falconSecretReport() k8sutils.FalconSecretReport {
+	return k8sutils.FalconSecretReport{Recorder: r.Recorder, Warner: &r.secretProblems}
 }
