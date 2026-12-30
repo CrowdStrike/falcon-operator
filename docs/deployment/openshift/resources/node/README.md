@@ -140,7 +140,7 @@ spec:
 |:------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | falconSecret.enabled    | Enable reading sensitive Falcon API and Falcon sensor values from k8s secret; Default: `false`                                                                                                 |
 | falconSecret.namespace  | Required if `enabled: true`; k8s namespace with relevant k8s secret                                                                                                                            |
-| falconSecret.secretName | Required if `enabled: true`; name of k8s secret with sensitive Falcon API and sensor values<br><br> Secret name must be `"falcon-node-sensor-secret"` if deploying on a GKE Autopilot cluster. |
+| falconSecret.secretName | Required if `enabled: true`; name of k8s secret with sensitive Falcon API and sensor values<br><br> On a GKE Autopilot cluster, any name other than `"falcon-node-sensor-secret"`, which the operator uses for its copy; see [Falcon Secret Usage with GKE Autopilot](../../deployment/gke/README.md#falcon-secret-usage-with-gke-autopilot). |
 
 Falcon secret settings are used to read the following sensitive Falcon API and sensor values from an existing k8s secret on your cluster.
 
@@ -164,6 +164,8 @@ kubectl create secret generic falcon-secrets -n $FALCON_SECRET_NAMESPACE \
 --from-literal=falcon-cid=$FALCON_CID \
 --from-literal=falcon-provisioning-token=$FALCON_PROVISIONING_TOKEN
 ```
+
+The secret can be in any namespace. The operator copies the provisioning token into a secret it manages in the install namespace, which the sensor pods load, and copies it again when you update your secret, which restarts the pods. If the secret or a key the sensor needs is missing, the `Failed` condition reports `FalconSecretNotFound` or `FalconSecretInvalid`, naming the secret but never a value, and the sensor is not installed until you fix it.
 
 #### Advanced Settings
 The following settings provide an alternative means to select which version of Falcon sensor is deployed. Their use is not recommended. Instead, an explicit SHA256 hash should be configured using the `node.image` property above.

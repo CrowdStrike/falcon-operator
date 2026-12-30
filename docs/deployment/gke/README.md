@@ -356,7 +356,7 @@ spec:
   falconSecret:
     enabled: true
     namespace: <secret_namespace>
-    secretName: falcon-node-sensor-secret
+    secretName: falcon-secret
   falcon_api:
     cloud_region: autodiscover
 node:
@@ -406,7 +406,21 @@ falcon-helm-falcon-node-sensor-slsmg   498m         223Mi
 The sensor resource limits are only enabled when `backend: bpf`, which is a requirement for GKE Autopilot.
 
 ### Falcon Secret Usage with GKE Autopilot
-When using the `falconSecret` configuration options with GKE Autopilot, `falconSecret.secretName` must be `"falcon-node-sensor-secret"`. Any other K8s secret name for the `falconSecret` option is disallowed.
+The GKE Autopilot WorkloadAllowlist matches the secret the sensor container loads by name. The operator copies the sensitive values from your `falconSecret` into a secret it manages in the install namespace, and on Autopilot it names that copy `falcon-node-sensor-secret`, the name the allowlist lists. Your own secret can have any other name, in any namespace.
+
+The operator does not overwrite a secret it does not manage. If the install namespace already has your own secret named `falcon-node-sensor-secret`, for example from an earlier operator version that read it directly, the FalconNodeSensor reports `SecretConflict` in its `Failed` condition and the sensor is not updated. Move your secret to another name or namespace, point `falconSecret` at it, and delete the old one:
+
+```shell
+kubectl get secret falcon-node-sensor-secret -n falcon-system -o yaml \
+  | sed -e 's/name: falcon-node-sensor-secret/name: falcon-secret/' -e '/^  namespace:/d' -e '/^  resourceVersion:/d' \
+        -e '/^  uid:/d' -e '/^  creationTimestamp:/d' \
+  | kubectl apply -n falcon-secrets -f -
+kubectl patch falconnodesensor falcon-node-sensor --type=merge \
+  -p '{"spec":{"falconSecret":{"namespace":"falcon-secrets","secretName":"falcon-secret"}}}'
+kubectl delete secret falcon-node-sensor-secret -n falcon-system
+```
+
+The operator then creates its own `falcon-node-sensor-secret` and clears the condition.
 
 ### Enabling GKE Autopilot
 
@@ -454,13 +468,13 @@ To enable GKE Autopilot and deploy the sensor running in user mode, configure th
       value: amd64
 ```
 
-6. If using an existing K8s secret for sensitive Falcon data, make sure your secret name is `falcon-node-sensor-secret`.
+6. If using an existing K8s secret for sensitive Falcon data, use any name other than `falcon-node-sensor-secret`, which the operator uses for its own copy on Autopilot. See [Falcon Secret Usage with GKE Autopilot](#falcon-secret-usage-with-gke-autopilot).
 
 ```yaml
 falconSecret:
   enabled: true
   namespace: <falcon-secret-namespace>
-  secretName: falcon-node-sensor-secret
+  secretName: falcon-secret
 ```
 
 Putting it altogether, an example completed node sensor configuration for GKE Autopilot could look like the following:
@@ -482,8 +496,8 @@ node:
 
 falconSecret:
   enabled: true
-  namespace: falcon-system
-  secretName: falcon-node-sensor-secret
+  namespace: falcon-secrets
+  secretName: falcon-secret
 ```
 
 </details>

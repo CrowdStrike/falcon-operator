@@ -536,8 +536,7 @@ var _ = Describe("falcon", Ordered, func() {
 	Context("Falcon Node Sensor - GKE Autopilot", Label("FalconNodeSensor"), func() {
 		manifest := "./config/samples/falcon_v1alpha1_falconnodesensor-gke-autopilot.yaml"
 		It("should deploy successfully", func() {
-			// GKE Autopilot requires the secret to be named falcon-node-sensor-secret, which the sample already sets
-			addNamedFalconSecretToManifest(manifest, "falcon-node-sensor-secret", false)
+			addFalconSecretToManifest(manifest)
 			nodeConfig.manageCrdInstance(crApply, manifest)
 			nodeConfig.validateCrStatus()
 			nodeConfig.validateInitContainerReadOnlyRootFilesystem()

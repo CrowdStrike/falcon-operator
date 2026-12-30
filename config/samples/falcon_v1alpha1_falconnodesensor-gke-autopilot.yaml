@@ -20,7 +20,9 @@ spec:
   falconSecret:
     enabled: true
     namespace: PLEASE_FILL_IN
-    secretName: falcon-node-sensor-secret
+    # Not falcon-node-sensor-secret: on GKE Autopilot the operator gives its copy of the values that name, which the
+    # WorkloadAllowlist lists.
+    secretName: PLEASE_FILL_IN
   falcon_api:
     cloud_region: autodiscover
   falcon:

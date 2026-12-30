@@ -274,7 +274,7 @@ spec:
 ```
 
 #### Falcon Secret Settings
-`falconSecret` is the only way to provide the Falcon API client ID and secret and the provisioning token. The secret is read on every reconcile and never copied into the FalconClusterGuard.
+`falconSecret` is the only way to provide the Falcon API client ID and secret and the provisioning token. The secret is read on every reconcile and never copied into the FalconClusterGuard. It can be in any namespace: the operator copies only the values each component uses into a secret it manages in `installNamespace`, which that component's pods load.
 
 | Spec                    | Description                                                                                                                                                               |
 |:------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -298,6 +298,13 @@ kubectl create secret generic falcon-secret -n $FALCON_SECRET_NAMESPACE \
 --from-literal=falcon-cid=$FALCON_CID \
 --from-literal=falcon-provisioning-token=$FALCON_PROVISIONING_TOKEN
 ```
+
+When you update the secret, for example to rotate the provisioning token, the operator copies the new values and the affected pods restart on their own.
+
+If the secret is missing, or lacks `falcon-client-id` or `falcon-client-secret` while the Image Analyzer is enabled, the `Failed` condition reports `FalconSecretNotFound` or `FalconSecretInvalid`, naming the secret but never a value, and nothing is deployed until you fix it.
+
+##### GKE Autopilot
+The GKE Autopilot WorkloadAllowlist matches the secret the node sensor container loads by name, so with `nodeSensor.gke.autopilot: true` the operator names the node sensor's copy `falcon-clusterguard-secret`. Give your own secret any other name. The operator does not overwrite a secret it does not manage: if `installNamespace` already has your own `falcon-clusterguard-secret`, the `Failed` condition reports `SecretConflict` and the node sensor is not updated until you move your secret to another name or namespace and point `falconSecret` at it.
 
 ### Auto Proxy Configuration
 
