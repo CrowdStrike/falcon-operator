@@ -116,7 +116,7 @@ func (w *DeprecationWarner) Warn(recorder events.EventRecorder, obj client.Objec
 	}
 
 	recorder.Eventf(obj, nil, corev1.EventTypeWarning, DeprecatedInlineValueReason, deprecationAction,
-		"%s set in the resource will be deprecated in the next release; use %s instead",
+		"%s set in the resource will be deprecated in an upcoming release; use %s instead",
 		strings.Join(fields, ", "), strings.Join(replacements, " and "))
 }
 

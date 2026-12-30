@@ -98,7 +98,7 @@ func TestDeprecationWarner_WarnsOnceNamingFieldsWithoutValues(t *testing.T) {
 			t.Errorf("event %q does not contain %q", got[0], want)
 		}
 	}
-	if want := "will be deprecated in the next release; use falconSecret instead"; !strings.Contains(got[0], want) {
+	if want := "will be deprecated in an upcoming release; use falconSecret instead"; !strings.Contains(got[0], want) {
 		t.Errorf("event %q does not contain %q", got[0], want)
 	}
 	for _, leaked := range []string{testClientSecret, testToken} {

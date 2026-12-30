@@ -65,12 +65,12 @@ spec:
                   client_id:
                     description: |-
                       Falcon OAuth2 API Client ID
-                      Will be deprecated in the next release; use falconSecret (falcon-client-id) instead.
+                      Will be deprecated in an upcoming release; use falconSecret (falcon-client-id) instead.
                     type: string
                   client_secret:
                     description: |-
                       Falcon OAuth2 API Client Secret
-                      Will be deprecated in the next release; use falconSecret (falcon-client-secret) instead.
+                      Will be deprecated in an upcoming release; use falconSecret (falcon-client-secret) instead.
                     type: string
                   cloud_region:
                     default: autodiscover

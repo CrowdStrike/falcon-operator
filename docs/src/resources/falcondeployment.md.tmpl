@@ -57,12 +57,12 @@ This streamlined process allows for easier management, updates, and scaling of y
 The FalconDeployment Spec contains fields that are shared by all child components, such as `falcon_api` for configuring Falcon API credentials, as well as fields that enable and optionally configure individual child component settings. For example, when `deployNodeSensor` is `true`, the Falcon Operator deploys the FalconNodeSensor resource using its default settings merged with the settings under falconNodeSensor. The value of falconNodeSensor matches the FalconNodeSensor Spec.
 
 > [!NOTE]
-> Setting `falcon_api.client_id`, `falcon_api.client_secret`, and `falcon.provisioning_token` (including in the `falconNodeSensor`, `falconAdmission`, `falconContainerSensor`, and `falconImageAnalyzer` sections) directly in the resource will be deprecated in the next release. Use [`falconSecret`](#falcon-secret-settings) instead.
+> Setting `falcon_api.client_id`, `falcon_api.client_secret`, and `falcon.provisioning_token` (including in the `falconNodeSensor`, `falconAdmission`, `falconContainerSensor`, and `falconImageAnalyzer` sections) directly in the resource will be deprecated in an upcoming release. Use [`falconSecret`](#falcon-secret-settings) instead.
 
 | CRD attributes | Description |
 | :---- | :---- |
-| falcon\_api.client\_id | CrowdStrike API Client ID. Will be deprecated in the next release; use [`falconSecret`](#falcon-secret-settings). Not used by `deployClusterGuard`, which reads credentials only from `falconSecret` |
-| falcon\_api.client\_secret | CrowdStrike API Client Secret. Will be deprecated in the next release; use [`falconSecret`](#falcon-secret-settings). Not used by `deployClusterGuard`, which reads credentials only from `falconSecret` |
+| falcon\_api.client\_id | CrowdStrike API Client ID. Will be deprecated in an upcoming release; use [`falconSecret`](#falcon-secret-settings). Not used by `deployClusterGuard`, which reads credentials only from `falconSecret` |
+| falcon\_api.client\_secret | CrowdStrike API Client Secret. Will be deprecated in an upcoming release; use [`falconSecret`](#falcon-secret-settings). Not used by `deployClusterGuard`, which reads credentials only from `falconSecret` |
 | falcon\_api.cloud\_region | CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, us-3, eu-1, us-gov-1, us-gov-2); `autodiscover` cannot be used for us-gov-1 or us-gov-2 |
 | falcon\_api.cid | (Optional) CrowdStrike Falcon CID API override;<br> Required for us-gov-2 |
 | registry.type | (Optional) Type of container registry to be used. Options: acr, ecr, gcr, crowdstrike, openshift. The `registry` settings are passed to the admission controller, image analyzer, and container sensor. FalconClusterGuard does not use them; set `falconClusterGuard.registry` instead. |
