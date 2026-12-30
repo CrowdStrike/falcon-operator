@@ -13,9 +13,7 @@ metadata:
 spec:
   falconSecret:
     enabled: true
-    # Each component reads this secret from its own install namespace. This is FalconClusterGuard's (falcon-system); the
-    # container sensor overrides it below. Create the secret in both namespaces.
-    namespace: falcon-system
+    namespace: PLEASE_FILL_IN
     secretName: PLEASE_FILL_IN
   falcon_api:
     cloud_region: autodiscover
@@ -26,8 +24,6 @@ spec:
   deployClusterGuard: true
   falconContainerSensor:
     installNamespace: falcon-container
-    falconSecret:
-      namespace: falcon-container
   falconClusterGuard:
     nodeSensor:
       enabled: false

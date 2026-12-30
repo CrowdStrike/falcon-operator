@@ -11,7 +11,6 @@ import (
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	"github.com/crowdstrike/falcon-operator/internal/controller/assets"
 	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
-	"github.com/crowdstrike/falcon-operator/internal/controller/secretwatch"
 	"github.com/crowdstrike/falcon-operator/pkg/aws"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/falcon-operator/pkg/registry/pulltoken"
@@ -33,7 +32,6 @@ import (
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -46,17 +44,12 @@ type FalconImageAnalyzerReconciler struct {
 	Recorder  events.EventRecorder
 	OpenShift bool
 
-	deprecations   k8sutils.DeprecationWarner
-	secretProblems k8sutils.FalconSecretWarner
-
-	// SecretCache is a metadata-only cache of every Secret. When set, the controller reconciles a resource when the
-	// Secret its falconSecret names is written, so a rotation reaches the pods.
-	SecretCache cache.Cache
+	deprecations k8sutils.DeprecationWarner
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *FalconImageAnalyzerReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	b := ctrl.NewControllerManagedBy(mgr).
+	return ctrl.NewControllerManagedBy(mgr).
 		For(&falconv1alpha1.FalconImageAnalyzer{}).
 		Owns(&corev1.Namespace{}).
 		Owns(&corev1.ConfigMap{}).
@@ -64,11 +57,8 @@ func (r *FalconImageAnalyzerReconciler) SetupWithManager(mgr ctrl.Manager) error
 		Owns(&corev1.Service{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.ServiceAccount{}).
-		Owns(&rbacv1.ClusterRoleBinding{})
-	if r.SecretCache != nil {
-		b = b.WatchesRawSource(secretwatch.Source(r.SecretCache, secretwatch.ImageAnalyzers(mgr.GetClient())))
-	}
-	return b.Complete(r)
+		Owns(&rbacv1.ClusterRoleBinding{}).
+		Complete(r)
 }
 
 func (r *FalconImageAnalyzerReconciler) GetK8sClient() client.Client {
@@ -243,30 +233,8 @@ func (r *FalconImageAnalyzerReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{}, err
 	}
 
-	// With falconSecret the pods read the user's Secret themselves; the operator reads it into memory only for its own
-	// Falcon API calls.
-	secretVersion := ""
 	if falconImageAnalyzer.Spec.FalconSecret.Enabled {
-		version, problem, err := k8sutils.CheckFalconSecret(ctx, r.Client, r.Reader, falconImageAnalyzer.Spec.FalconSecret,
-			falconImageAnalyzer.Spec.InstallNamespace, common.FalconSecretClientIDKey, common.FalconSecretClientSecretKey)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		r.secretProblems.Warn(r.Recorder, falconImageAnalyzer, problem)
-		if err := k8sutils.SetFalconSecretCondition(r.Client, ctx, req, log, falconImageAnalyzer, &falconImageAnalyzer.Status.Conditions,
-			falconImageAnalyzer.GetGeneration(), problem); err != nil {
-			return ctrl.Result{}, err
-		}
-		if problem != nil {
-			log.Info("Not deploying the image analyzer until the falconSecret problem is fixed", "reason", problem.Reason)
-			return ctrl.Result{}, nil
-		}
-		secretVersion = version
-
 		if err = r.injectFalconSecretData(ctx, falconImageAnalyzer, log); err != nil {
-			return ctrl.Result{}, err
-		}
-		if err := k8sutils.DeleteControlledSecret(ctx, r.Client, r.Reader, falconImageAnalyzer, falconImageAnalyzer.Name+"-config", falconImageAnalyzer.Spec.InstallNamespace); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -285,9 +253,6 @@ func (r *FalconImageAnalyzerReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{}, err
 	}
 
-	if falconImageAnalyzer.Spec.FalconSecret.Enabled {
-		sensitiveVersion = secretVersion
-	}
 	err = r.reconcileImageAnalyzerDeployment(ctx, req, log, falconImageAnalyzer, sensitiveVersion)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -397,13 +362,6 @@ func (r *FalconImageAnalyzerReconciler) reconcileImageAnalyzerDeployment(ctx con
 			"old", existingDeployment.Spec.Template.Spec.Containers[0].EnvFrom,
 			"new", dep.Spec.Template.Spec.Containers[0].EnvFrom)
 		existingDeployment.Spec.Template.Spec.Containers[0].EnvFrom = dep.Spec.Template.Spec.Containers[0].EnvFrom
-		updated = true
-	}
-
-	if env, changed := common.SyncEnvVars(existingDeployment.Spec.Template.Spec.Containers[0].Env,
-		common.FalconSecretEnvOf(dep.Spec.Template.Spec.Containers[0].Env), common.FalconSecretEnvNames); changed {
-		log.V(1).Info("Updating FalconImageAnalyzer Deployment: falconSecret credential env changed")
-		existingDeployment.Spec.Template.Spec.Containers[0].Env = env
 		updated = true
 	}
 

@@ -16,7 +16,6 @@ import (
 	"github.com/crowdstrike/falcon-operator/internal/controller/components/image_analyzer"
 	"github.com/crowdstrike/falcon-operator/internal/controller/components/node_sensor"
 	"github.com/crowdstrike/falcon-operator/internal/controller/predicates"
-	"github.com/crowdstrike/falcon-operator/internal/controller/secretwatch"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/falcon-operator/version"
 	"github.com/go-logr/logr"
@@ -28,12 +27,10 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -63,12 +60,7 @@ type FalconClusterGuardReconciler struct {
 	RuntimeScheme        *runtime.Scheme
 	OpenShift            bool
 	CertManagerInstalled bool
-	Recorder             events.EventRecorder
-	// SecretCache is a metadata-only cache of every Secret. When set, the controller reconciles a resource when the
-	// Secret its falconSecret names is written, so a rotation reaches the pods.
-	SecretCache    cache.Cache
-	secretProblems commonctrl.FalconSecretWarner
-	log            logr.Logger
+	log                  logr.Logger
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -96,9 +88,6 @@ func (r *FalconClusterGuardReconciler) SetupWithManager(mgr ctrl.Manager) error 
 		Owns(&falconv1alpha1.InstallGuardOwner{}, builder.WithPredicates(labelPredicate))
 	// An Owns watch on a kind whose CRD is missing fails manager start, so these are added only when cert-manager
 	// was found at startup.
-	if r.SecretCache != nil {
-		b = b.WatchesRawSource(secretwatch.Source(r.SecretCache, secretwatch.ClusterGuards(mgr.GetClient())))
-	}
 	if r.CertManagerInstalled {
 		b = b.Owns(&certv1.Certificate{}, builder.WithPredicates(labelPredicate)).
 			Owns(&certv1.Issuer{}, builder.WithPredicates(labelPredicate))
@@ -221,23 +210,6 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 		return ctrl.Result{RequeueAfter: legacyConflictRequeue}, nil
 	}
 
-	// The pods read the user's FalconSecret themselves, so it must be one they can read. Nothing is created from it
-	// until it is.
-	secretVersion, problem, err := r.checkFalconSecret(ctx, falconClusterGuard)
-	if err != nil {
-		r.log.Error(err, "Failed to read the FalconSecret")
-		return ctrl.Result{}, err
-	}
-	r.secretProblems.Warn(r.Recorder, falconClusterGuard, problem)
-	if err := commonctrl.SetFalconSecretCondition(r.Client, ctx, req, r.log, falconClusterGuard, &falconClusterGuard.Status.Conditions,
-		generation, problem); err != nil {
-		return ctrl.Result{}, err
-	}
-	if problem != nil {
-		r.log.Info("Not installing FalconClusterGuard until the falconSecret problem is fixed", "reason", problem.Reason)
-		return ctrl.Result{}, nil
-	}
-
 	// The FalconSecret is the only source of credentials and is read into a local value, never onto the resource.
 	creds, err := r.loadCredentials(ctx, &falconClusterGuard.Spec)
 	if err != nil {
@@ -347,8 +319,6 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 		OpenShift:            r.OpenShift,
 		CertManager:          falconClusterGuard.Spec.CertManager,
 		CertManagerInstalled: r.CertManagerInstalled,
-		FalconSecret:         falconClusterGuard.Spec.FalconSecret,
-		FalconSecretVersion:  secretVersion,
 	}
 
 	clusterGuardControllerEnabled := falconClusterGuard.Spec.ClusterGuardControllerConfig.IsEnabled()
@@ -554,24 +524,4 @@ func (r *FalconClusterGuardReconciler) logNotReady(conditions []metav1.Condition
 				"message", c.Message, "requeueAfter", commonctrl.WorkloadNotReadyRequeue)
 		}
 	}
-}
-
-// checkFalconSecret verifies the user's falconSecret can be used by the pods and returns its resourceVersion. The
-// operator reads the credentials it needs for its own Falcon API calls separately, in loadCredentials. On GKE Autopilot
-// the Secret is loaded whole, so its name must be one the WorkloadAllowlist lists.
-func (r *FalconClusterGuardReconciler) checkFalconSecret(ctx context.Context, fcg *falconv1alpha1.FalconClusterGuard) (string, *commonctrl.FalconSecretProblem, error) {
-	fs := fcg.Spec.FalconSecret
-	if !fs.Enabled {
-		return "", nil, nil
-	}
-	if fcg.Spec.NodeSensor.IsEnabled() && fcg.Spec.NodeSensor.GKE.Enabled != nil && *fcg.Spec.NodeSensor.GKE.Enabled {
-		if problem := commonctrl.CheckAutopilotSecretName(fs, common.ClusterGuardAutopilotSecretNames...); problem != nil {
-			return "", problem, nil
-		}
-	}
-	var keys []string
-	if fcg.Spec.ImageAnalyzer.IsEnabled() {
-		keys = append(keys, common.FalconSecretClientIDKey, common.FalconSecretClientSecretKey)
-	}
-	return commonctrl.CheckFalconSecret(ctx, r.Client, r.Reader, fs, fcg.Spec.InstallNamespace, keys...)
 }

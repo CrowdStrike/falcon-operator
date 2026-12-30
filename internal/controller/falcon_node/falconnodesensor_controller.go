@@ -10,7 +10,6 @@ import (
 	"github.com/crowdstrike/falcon-operator/internal/controller/assets"
 	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/internal/controller/common/sensorversion"
-	"github.com/crowdstrike/falcon-operator/internal/controller/secretwatch"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/falcon-operator/pkg/k8s_utils"
 	"github.com/crowdstrike/falcon-operator/pkg/node"
@@ -32,7 +31,6 @@ import (
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	clog "sigs.k8s.io/controller-runtime/pkg/log"
@@ -48,23 +46,16 @@ type FalconNodeSensorReconciler struct {
 	reconcileObject func(client.Object)
 	tracker         sensorversion.Tracker
 	deprecations    k8sutils.DeprecationWarner
-	secretProblems  k8sutils.FalconSecretWarner
-	// SecretCache is a metadata-only cache of every Secret. When set, the controller reconciles a resource when the
-	// Secret its falconSecret names is written, so a rotation reaches the pods.
-	SecretCache cache.Cache
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *FalconNodeSensorReconciler) SetupWithManager(mgr ctrl.Manager, tracker sensorversion.Tracker) error {
-	b := ctrl.NewControllerManagedBy(mgr).
+	nodeSensorController, err := ctrl.NewControllerManagedBy(mgr).
 		For(&falconv1alpha1.FalconNodeSensor{}).
 		Owns(&corev1.ConfigMap{}).
 		Owns(&appsv1.DaemonSet{}).
-		Owns(&corev1.Secret{})
-	if r.SecretCache != nil {
-		b = b.WatchesRawSource(secretwatch.Source(r.SecretCache, secretwatch.NodeSensors(mgr.GetClient())))
-	}
-	nodeSensorController, err := b.Build(r)
+		Owns(&corev1.Secret{}).
+		Build(r)
 	if err != nil {
 		return err
 	}
@@ -227,36 +218,13 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		r.tracker.StopTracking(req.NamespacedName)
 	}
 
-	// With falconSecret, the pods read the user's Secret themselves. The operator reads it into memory only for its own
-	// Falcon API calls, in a copy that never reaches the FalconNodeSensor this reconciler writes back.
+	// The falconSecret values are injected into a copy that only builds the sensor configuration, so they never reach
+	// the FalconNodeSensor this reconciler writes back to the cluster.
 	withSecretData := nodesensor
-	secretVersion := ""
 	if nodesensor.Spec.FalconSecret.Enabled {
-		version, problem, err := r.checkFalconSecret(ctx, nodesensor)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if err := r.reportFalconSecret(ctx, req.NamespacedName, nodesensor, problem); err != nil {
-			return ctrl.Result{}, err
-		}
-		if problem != nil {
-			logger.Info("Not installing the sensor until the falconSecret problem is fixed", "reason", problem.Reason)
-			return ctrl.Result{}, nil
-		}
-		secretVersion = version
-
 		withSecretData = nodesensor.DeepCopy()
 		if err = r.injectFalconSecretData(ctx, withSecretData, logger); err != nil {
 			return ctrl.Result{}, err
-		}
-	} else {
-		problem := r.autopilotProblem(nodesensor)
-		if err := r.reportFalconSecret(ctx, req.NamespacedName, nodesensor, problem); err != nil {
-			return ctrl.Result{}, err
-		}
-		if problem != nil {
-			logger.Info("Not installing the sensor until the falconSecret problem is fixed", "reason", problem.Reason)
-			return ctrl.Result{}, nil
 		}
 	}
 
@@ -265,18 +233,11 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, err
 	}
 
-	if nodesensor.Spec.FalconSecret.Enabled {
-		// The user's Secret replaces the operator-owned one an earlier version created.
-		if err := k8sutils.DeleteControlledSecret(ctx, r.Client, r.Reader, nodesensor, assets.DaemonsetConfigMapName(nodesensor), nodesensor.Spec.InstallNamespace); err != nil {
-			return ctrl.Result{}, err
-		}
-	} else {
-		// The Secret must exist before the ConfigMap loses the sensitive keys and before the DaemonSet references it.
-		secretVersion, err = r.handleSensitiveSecret(ctx, config, nodesensor)
-		if err != nil {
-			logger.Error(err, "error handling sensitive secret")
-			return ctrl.Result{}, err
-		}
+	// The Secret must exist before the ConfigMap loses the sensitive keys and before the DaemonSet references it.
+	sensitiveVersion, err := r.handleSensitiveSecret(ctx, config, nodesensor)
+	if err != nil {
+		logger.Error(err, "error handling sensitive secret")
+		return ctrl.Result{}, err
 	}
 
 	sensorConf, updated, err := r.handleConfigMaps(ctx, config, nodesensor, logger)
@@ -339,7 +300,7 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	err = common.GetNamespacedObject(ctx, r.Client, r.Reader, types.NamespacedName{Name: nodesensor.Name, Namespace: nodesensor.Spec.InstallNamespace}, daemonset)
 	if err != nil && errors.IsNotFound(err) {
 		ds := assets.Daemonset(nodesensor.Name, image, serviceAccount, nodesensor)
-		k8sutils.SetSensitiveVersion(&ds.Spec.Template, secretVersion)
+		k8sutils.SetSensitiveVersion(&ds.Spec.Template, sensitiveVersion)
 
 		err := controllerutil.SetControllerReference(nodesensor, ds, r.Scheme)
 		if err != nil {
@@ -399,7 +360,7 @@ func (r *FalconNodeSensorReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		allowlistUpdate := updateDaemonSetAllowlistLabel(dsUpdate, dsTarget, logger)
 		tolsUpdate, err := r.updateDaemonSetTolerations(ctx, dsUpdate, nodesensor, logger)
 		pullSecretUpdate := r.updateImagePullSecrets(dsUpdate, dsTarget, logger)
-		sensitiveUpdate := k8sutils.SetSensitiveVersion(&dsUpdate.Spec.Template, secretVersion)
+		sensitiveUpdate := k8sutils.SetSensitiveVersion(&dsUpdate.Spec.Template, sensitiveVersion)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -1235,41 +1196,4 @@ func (r *FalconNodeSensorReconciler) injectFalconSecretData(ctx context.Context,
 	logger.Info("injecting Falcon secret data into Spec.Falcon and Spec.FalconAPI - sensitive manifest values will be overwritten with values in k8s secret")
 
 	return k8sutils.InjectFalconSecretData(ctx, r, nodeSensor)
-}
-
-// checkFalconSecret verifies the user's falconSecret can be used by the sensor pods and returns its resourceVersion.
-// On GKE Autopilot the Secret is loaded whole, so its name must be one the WorkloadAllowlist lists.
-func (r *FalconNodeSensorReconciler) checkFalconSecret(ctx context.Context, nodesensor *falconv1alpha1.FalconNodeSensor) (string, *k8sutils.FalconSecretProblem, error) {
-	if problem := r.autopilotProblem(nodesensor); problem != nil {
-		return "", problem, nil
-	}
-	return k8sutils.CheckFalconSecret(ctx, r.Client, r.Reader, nodesensor.Spec.FalconSecret, nodesensor.Spec.InstallNamespace)
-}
-
-// autopilotProblem returns a problem for a GKE Autopilot sensor that cannot be installed: the WorkloadAllowlist lists
-// only the legacy sensor's falconSecret name, and rejects an operator-owned Secret.
-func (r *FalconNodeSensorReconciler) autopilotProblem(nodesensor *falconv1alpha1.FalconNodeSensor) *k8sutils.FalconSecretProblem {
-	if nodesensor.Spec.Node.GKE.Enabled == nil || !*nodesensor.Spec.Node.GKE.Enabled {
-		return nil
-	}
-	fs := nodesensor.Spec.FalconSecret
-	if !fs.Enabled {
-		if nodesensor.Spec.Falcon.PToken == "" {
-			return nil
-		}
-		return &k8sutils.FalconSecretProblem{
-			Reason: falconv1alpha1.ReasonFalconSecretInvalid,
-			Message: "on GKE Autopilot the provisioning token must come from falconSecret with secretName " +
-				`"` + common.GKEAutoPilotFalconSecretName + `"`,
-		}
-	}
-	return k8sutils.CheckAutopilotSecretName(fs, common.GKEAutoPilotFalconSecretName)
-}
-
-// reportFalconSecret records problem as the Failed condition and a Warning event, or clears an earlier one.
-func (r *FalconNodeSensorReconciler) reportFalconSecret(ctx context.Context, name types.NamespacedName, nodesensor *falconv1alpha1.FalconNodeSensor, problem *k8sutils.FalconSecretProblem) error {
-	generation := nodesensor.GetGeneration()
-	r.secretProblems.Warn(r.Recorder, nodesensor, problem)
-	return k8sutils.SetFalconSecretCondition(r.Client, ctx, ctrl.Request{NamespacedName: name}, clog.FromContext(ctx), nodesensor,
-		&nodesensor.Status.Conditions, generation, problem)
 }

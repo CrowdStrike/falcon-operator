@@ -102,7 +102,7 @@ func TestReconcile_UsesChangedSpecCID(t *testing.T) {
 
 func TestReconcile_UsesChangedFalconSecretCID(t *testing.T) {
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "falcon-secret", Namespace: cmNamespace},
+		ObjectMeta: metav1.ObjectMeta{Name: "falcon-secret", Namespace: "falcon-secrets"},
 		Data:       map[string][]byte{"falcon-cid": []byte(firstCID)},
 	}
 	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
@@ -125,7 +125,7 @@ func TestReconcile_UsesChangedFalconSecretCID(t *testing.T) {
 
 func TestReconcile_KeepsSpecCIDWhenFalconSecretHasNone(t *testing.T) {
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "falcon-secret", Namespace: cmNamespace},
+		ObjectMeta: metav1.ObjectMeta{Name: "falcon-secret", Namespace: "falcon-secrets"},
 		Data:       map[string][]byte{"falcon-provisioning-token": []byte("token")},
 	}
 	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {

@@ -31,11 +31,6 @@ func (r *FalconContainerReconciler) reconcileConfigMap(ctx context.Context, log 
 	if err != nil {
 		return "", fmt.Errorf("unable to render expected configmap: %v", err)
 	}
-	if falconContainer.Spec.FalconSecret.Enabled {
-		// The pods read the user's Secret; nothing is copied.
-		_, err = r.applyConfigMap(ctx, log, falconContainer, configMap)
-		return "", err
-	}
 	sensitiveVersion, err := r.reconcileSensitiveSecret(ctx, falconContainer, sensitive)
 	if err != nil {
 		return "", fmt.Errorf("failed to reconcile injector sensitive Secret: %v", err)

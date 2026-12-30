@@ -153,14 +153,8 @@ const (
 	FCGImageAnalyzerComponentName   = "fcg-iar"
 
 	// GKE Autopilot requires names to have an exact match for WorkloadAllowlists
-	GKEAutoPilotConfigMapName = "falcon-node-sensor-config"
-	// GKEAutoPilotFalconSecretName is the falconSecret name the legacy node sensor WorkloadAllowlist lists.
-	GKEAutoPilotFalconSecretName        = "falcon-node-sensor-secret"
+	GKEAutoPilotConfigMapName           = "falcon-node-sensor-config"
 	GKEAutoPilotAllowListLabelKey       = "cloud.google.com/matching-allowlist"
 	GKEAutoPilotDeployDSAllowlistPrefix = "crowdstrike-falconsensor-deploy-allowlist"
 	GKEAutoPilotCleanupAllowlistPrefix  = "crowdstrike-falconsensor-cleanup-allowlist"
 )
-
-// ClusterGuardAutopilotSecretNames are the falconSecret names the FalconClusterGuard node sensor WorkloadAllowlist
-// lists: the recommended name, and the legacy node sensor's for installs migrated from it.
-var ClusterGuardAutopilotSecretNames = []string{"falcon-clusterguard-secret", GKEAutoPilotFalconSecretName}
