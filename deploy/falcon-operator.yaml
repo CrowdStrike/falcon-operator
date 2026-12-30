@@ -1071,6 +1071,7 @@ spec:
             description: spec defines the desired state of FalconClusterGuard
             properties:
               certManager:
+                default: {}
                 description: CertManager has cert-manager issue the FalconClusterGuard
                   certificates instead of the operator.
                 properties:
@@ -2430,6 +2431,7 @@ spec:
                   Guard resources will be deployed
                 type: string
               internal:
+                default: {}
                 description: FalconClusterGuardInternal configures settings used for
                   internal CrowdStrike testing only
                 properties:
@@ -6748,6 +6750,7 @@ spec:
                 description: Falcon Cluster Guard Configuration
                 properties:
                   certManager:
+                    default: {}
                     description: CertManager has cert-manager issue the FalconClusterGuard
                       certificates instead of the operator.
                     properties:
@@ -8111,6 +8114,7 @@ spec:
                       Cluster Guard resources will be deployed
                     type: string
                   internal:
+                    default: {}
                     description: FalconClusterGuardInternal configures settings used
                       for internal CrowdStrike testing only
                     properties:
