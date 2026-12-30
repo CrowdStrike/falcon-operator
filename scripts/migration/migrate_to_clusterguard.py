@@ -1036,6 +1036,29 @@ def _group_deploy_flags(spec: CommentedMap) -> None:
     spec.insert(insert_at, "deployClusterGuard", True)
 
 
+# metadata fields the API server or kubectl set on an exported object. They describe the object they were read from,
+# and last-applied-configuration repeats its spec, inline credentials included.
+_SERVER_METADATA = ("resourceVersion", "uid", "generation", "creationTimestamp", "managedFields", "selfLink",
+                    "deletionTimestamp", "deletionGracePeriodSeconds")
+_LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
+
+
+def _drop_exported_state(doc: CommentedMap) -> None:
+    """Remove what an exported manifest holds that is not part of the desired object: status, the metadata the API
+    server sets, and the last-applied-configuration annotation, which would carry the removed credentials."""
+    doc.pop("status", None)
+    metadata = doc.get("metadata")
+    if not isinstance(metadata, dict):
+        return
+    for field in _SERVER_METADATA:
+        metadata.pop(field, None)
+    annotations = metadata.get("annotations")
+    if isinstance(annotations, dict):
+        annotations.pop(_LAST_APPLIED, None)
+        if not annotations:
+            del metadata["annotations"]
+
+
 def migrate(doc: CommentedMap, warnings: list, secrets: list | None = None,
             secret_name: str = _SECRET_NAME, secret_namespace: str = _SECRET_NAMESPACE) -> None:
     """Migrate a FalconDeployment document in place.
@@ -1047,6 +1070,7 @@ def migrate(doc: CommentedMap, warnings: list, secrets: list | None = None,
     if kind != "FalconDeployment":
         warnings.append(f"expected kind FalconDeployment, got {kind!r} — skipping document")
         return
+    _drop_exported_state(doc)
 
     spec = doc.get("spec")
     if not isinstance(spec, CommentedMap):

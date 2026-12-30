@@ -2669,6 +2669,46 @@ def test_existing_falcon_secret_is_kept_and_nothing_secret_is_copied():
     assert not any("Secret" in w for w in warnings)
 
 
+def test_exported_metadata_and_status_are_dropped():
+    """A manifest exported with kubectl get keeps the inline credentials in last-applied-configuration."""
+    doc = YAML().load("""\
+apiVersion: falcon.crowdstrike.com/v1alpha1
+kind: FalconDeployment
+metadata:
+  name: falcon-deployment
+  labels:
+    team: sec
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: '{"spec":{"falcon_api":{"client_secret":"LEAKED_SECRET"}}}'
+    owner: platform
+  resourceVersion: "5227863"
+  uid: e195b7d2-9726-40c4-be30-9b1d1763bde0
+  generation: 1
+  creationTimestamp: "2026-12-30T07:01:06Z"
+  managedFields:
+  - manager: kubectl-client-side-apply
+spec:
+  falcon_api:
+    client_id: abc
+    client_secret: LEAKED_SECRET
+  deployNodeSensor: true
+status:
+  conditions:
+  - type: Success
+""")
+    warnings, secrets = [], []
+    migrate(doc, warnings, secrets)
+
+    stream = io.StringIO()
+    YAML().dump(doc, stream)
+    assert "LEAKED_SECRET" not in stream.getvalue()
+    meta = doc["metadata"]
+    assert set(meta) == {"name", "labels", "annotations"}
+    assert dict(meta["annotations"]) == {"owner": "platform"}
+    assert dict(meta["labels"]) == {"team": "sec"}
+    assert "status" not in doc
+
+
 def test_inline_aidr_token_on_the_container_sensor_is_warned():
     """The container sensor stays on the FalconDeployment, so its AI-DR token is not moved; never print the value."""
     spec, warnings, _ = run_secrets("""\
