@@ -391,7 +391,9 @@ FalconClusterGuard reads the API client ID and secret and the provisioning token
 > [!WARNING]
 > The Secret manifest contains the credentials, and the script writes it readable by your user only. Do not commit it to source control, and delete it once it is applied. The namespace must exist before you apply it, and the Secret must be applied before the migrated FalconDeployment. The script does not put the Secret in the install namespace, because the namespace of a legacy resource is deleted along with it.
 
-When the input already enables `falconSecret`, the script keeps it and copies nothing secret; add the keys FalconClusterGuard needs to that Secret. FalconClusterGuard supports one provisioning token for every component, so the script drops a per-component `provisioning_token` that differs from the top-level one and warns.
+When the input already enables `falconSecret`, the script keeps it and copies nothing secret; add the keys FalconClusterGuard needs to that Secret. If that Secret is in the install namespace of a legacy resource the migration removes, the script warns: deleting the legacy resource deletes its namespace and the Secret with it, so copy the Secret to another namespace and point `falconSecret` at it first. FalconClusterGuard supports one provisioning token for every component, so the script drops a per-component `provisioning_token` that differs from the top-level one and warns.
+
+The Falcon Operator copies the values each component uses from the `falconSecret` Secret into a Secret it manages in the component's install namespace, so the Secret you apply can stay in `falcon-secrets`. The container sensor stays on the FalconDeployment, so the script leaves an inline `falconContainerSensor.injector.aitap.aidrCollectorApiToken` in place and warns; to keep it out of the resource, create the AI-DR Secret yourself and set `aitap.useExistingSecret` with `aitap.aidrSecretName`.
 
 ### Fields that require manual attention
 
