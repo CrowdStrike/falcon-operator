@@ -15,11 +15,11 @@ To start the FalconAdmission installation using CrowdStrike API Keys to allow th
 > * Falcon Images Download: **Read**
 > * Sensor Download: **Read**
 
-Create the Falcon secret before you apply the FalconAdmission. See [Falcon Secret Settings](#falcon-secret-settings) for all supported keys:
+Create the Falcon secret in the namespace the FalconAdmission is installed in (`falcon-kac` by default) before you apply it. See [Falcon Secret Settings](#falcon-secret-settings) for all supported keys:
 
 ```bash
-kubectl create namespace $FALCON_SECRET_NAMESPACE
-kubectl create secret generic falcon-secret -n $FALCON_SECRET_NAMESPACE \
+kubectl create namespace falcon-kac
+kubectl create secret generic falcon-secret -n falcon-kac \
 --from-literal=falcon-client-id=$FALCON_CLIENT_ID \
 --from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET
 ```
@@ -151,7 +151,7 @@ However, `configMapWatcherEnabled` cannot be enabled if both `watcherEnabled` an
 | Spec                    | Description                                                                                    |
 |:------------------------|:-----------------------------------------------------------------------------------------------|
 | falconSecret.enabled    | Enable reading sensitive Falcon API and Falcon sensor values from k8s secret; Default: `false` |
-| falconSecret.namespace  | Required if `enabled: true`; k8s namespace with relevant k8s secret                            |
+| falconSecret.namespace  | Required if `enabled: true`; the namespace of the k8s secret. It must be the `installNamespace` of the FalconAdmission (`falcon-kac` by default), because pods can only read secrets in their own namespace. Otherwise the resource reports a `FalconSecretNamespace` condition and nothing is deployed. |
 | falconSecret.secretName | Required if `enabled: true`; name of k8s secret with sensitive Falcon API and sensor values    |
 
 Falcon secret settings are used to read the following sensitive Falcon API and sensor values from an existing k8s secret on your cluster.
@@ -159,6 +159,10 @@ Falcon secret settings are used to read the following sensitive Falcon API and s
 > [!IMPORTANT]
 > When Falcon Secret is enabled, ALL spec parameters in the list of [secret keys](#secret-keys) will be overwritten.
 > If a key/value does not exist in your k8s secret, the value will be overwritten as an empty string.
+
+The pods read the secret you create directly, so the operator does not copy its values into a ConfigMap or into a secret of its own. Every container reads `falcon-provisioning-token` from it as `FALCONCTL_OPT_PROVISIONING_TOKEN`; the client ID, client secret, and CID are read by the operator only, for its own Falcon API calls. The operator records the secret's `resourceVersion` on the pod template: when you update the secret, for example to rotate the provisioning token, the pods restart on their own and pick up the new value. Editing the secret before the resource exists, or creating it afterwards, is also picked up.
+
+If the secret is missing, is in another namespace, or lacks a required key, the resource reports the reason in its `Failed` condition (`FalconSecretNotFound`, `FalconSecretNamespace`, or `FalconSecretInvalid`), names the secret and key but never a value, and nothing is deployed or restarted until you fix it.
 
 ##### Secret Keys
 | Secret Key                | Description                                                                                   |
@@ -168,9 +172,9 @@ Falcon secret settings are used to read the following sensitive Falcon API and s
 | falcon-cid                | Replaces [`falcon_api.cid`](#falcon-api-settings) and [`falcon.cid`](#falcon-sensor-settings) |
 | falcon-provisioning-token | Replaces [`falcon.provisioning_token`](#falcon-sensor-settings)                               |
 
-Example of creating k8s secret with sensitive Falcon values:
+Example of creating the k8s secret with the Falcon values, in the namespace the FalconAdmission is installed in:
 ```bash
-kubectl create secret generic falcon-secrets -n $FALCON_SECRET_NAMESPACE \
+kubectl create secret generic falcon-secret -n falcon-kac \
 --from-literal=falcon-client-id=$FALCON_CLIENT_ID \
 --from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET \
 --from-literal=falcon-cid=$FALCON_CID \

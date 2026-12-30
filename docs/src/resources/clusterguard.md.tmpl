@@ -23,11 +23,11 @@ FalconClusterGuard reads the CrowdStrike API Keys, and the provisioning token, *
 `falconSecret` is required, and the API server rejects the resource without it, unless `registry.type` is `private` and the Image Analyzer is not enabled. In that case, set `falcon.cid` and `image`; see [Image and Registry](#image-and-registry).
 
 #### Creating the Falcon secret
-Create the secret before you apply the FalconClusterGuard:
+Create the secret in the namespace the FalconClusterGuard is installed in (`installNamespace`, `falcon-system` by default) before you apply it:
 
 ```bash
-kubectl create namespace $FALCON_SECRET_NAMESPACE
-kubectl create secret generic falcon-secret -n $FALCON_SECRET_NAMESPACE \
+kubectl create namespace falcon-system
+kubectl create secret generic falcon-secret -n falcon-system \
 --from-literal=falcon-client-id=$FALCON_CLIENT_ID \
 --from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET
 ```
@@ -274,12 +274,12 @@ spec:
 ```
 
 #### Falcon Secret Settings
-`falconSecret` is the only way to provide the Falcon API client ID and secret and the provisioning token. The secret is read on every reconcile and never copied into the FalconClusterGuard.
+`falconSecret` is the only way to provide the Falcon API client ID and secret and the provisioning token. The operator reads the client ID, client secret, and CID into memory for its own Falcon API calls, and never copies them into the FalconClusterGuard, a ConfigMap, or a secret of its own. The pods read `falcon-provisioning-token` (optional) from your secret as `FALCONCTL_OPT_PROVISIONING_TOKEN`, and the Image Analyzer reads `falcon-client-id` and `falcon-client-secret` (both required) as `AGENT_CLIENT_ID` and `AGENT_CLIENT_SECRET`.
 
 | Spec                    | Description                                                                                                                                                               |
 |:------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | falconSecret.enabled    | Required `true` unless `registry.type` is `private` and the Image Analyzer is not enabled; the API server rejects the resource otherwise. Default: `false`                 |
-| falconSecret.namespace  | Required if `enabled: true`; k8s namespace with relevant k8s secret                                                                                                       |
+| falconSecret.namespace  | Required if `enabled: true`; the namespace of the k8s secret. It must be `installNamespace`, because pods can only read secrets in their own namespace. Otherwise the `Failed` condition reports `FalconSecretNamespace` and nothing is deployed. |
 | falconSecret.secretName | Required if `enabled: true`; name of k8s secret with sensitive Falcon API and sensor values                                                                               |
 
 ##### Secret Keys
@@ -290,13 +290,32 @@ spec:
 | falcon-cid                | (optional) CrowdStrike Falcon CID; when present it takes precedence over [`falcon.cid`](#falcon-sensor-settings) and [`falcon_api.cid`](#falcon-api-settings) |
 | falcon-provisioning-token | (optional) Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID); used by every component |
 
-Example of creating k8s secret with sensitive Falcon values:
+Example of creating the k8s secret with the Falcon values, in `installNamespace`:
 ```bash
-kubectl create secret generic falcon-secret -n $FALCON_SECRET_NAMESPACE \
+kubectl create secret generic falcon-secret -n falcon-system \
 --from-literal=falcon-client-id=$FALCON_CLIENT_ID \
 --from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET \
 --from-literal=falcon-cid=$FALCON_CID \
 --from-literal=falcon-provisioning-token=$FALCON_PROVISIONING_TOKEN
+```
+
+##### Rotating the secret
+The operator watches the secret you name, so you do not label it or restart anything. It records the secret's `resourceVersion` on each workload's pod template: when you update the secret, for example to rotate the provisioning token or the client secret, the affected pods restart on their own and pick up the new values.
+
+If the secret is missing, is in another namespace, or lacks a required key, the `Failed` condition reports `FalconSecretNotFound`, `FalconSecretNamespace`, or `FalconSecretInvalid`, names the secret and key but never a value, and nothing is deployed or restarted until you fix it.
+
+##### GKE Autopilot
+The GKE Autopilot WorkloadAllowlist matches the node sensor container's `envFrom`, so on Autopilot the sensor loads your secret whole and not key by key, as the Falcon Cluster Guard Helm chart does. With `nodeSensor.gke.autopilot: true`:
+
+* `falconSecret.secretName` must be `falcon-clusterguard-secret` (recommended) or `falcon-node-sensor-secret` (for an existing secret you migrate from the node sensor). The API server rejects any other name.
+* The secret's keys are the sensor environment variable names: `FALCONCTL_OPT_CID` and `FALCONCTL_OPT_PROVISIONING_TOKEN` (optional), together with the `falcon-client-id` and `falcon-client-secret` keys the operator reads for its own API calls. Because the secret is loaded whole, the sensor container also sees `falcon-client-id` and `falcon-client-secret` as environment variables with those names, which the sensor ignores.
+
+```bash
+kubectl create secret generic falcon-clusterguard-secret -n falcon-system \
+--from-literal=falcon-client-id=$FALCON_CLIENT_ID \
+--from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET \
+--from-literal=FALCONCTL_OPT_CID=$FALCON_CID \
+--from-literal=FALCONCTL_OPT_PROVISIONING_TOKEN=$FALCON_PROVISIONING_TOKEN
 ```
 
 ### Auto Proxy Configuration

@@ -355,7 +355,7 @@ metadata:
 spec:
   falconSecret:
     enabled: true
-    namespace: <secret_namespace>
+    namespace: <install_namespace>
     secretName: falcon-node-sensor-secret
   falcon_api:
     cloud_region: autodiscover
@@ -406,7 +406,22 @@ falcon-helm-falcon-node-sensor-slsmg   498m         223Mi
 The sensor resource limits are only enabled when `backend: bpf`, which is a requirement for GKE Autopilot.
 
 ### Falcon Secret Usage with GKE Autopilot
-When using the `falconSecret` configuration options with GKE Autopilot, `falconSecret.secretName` must be `"falcon-node-sensor-secret"`. Any other K8s secret name for the `falconSecret` option is disallowed.
+The GKE Autopilot WorkloadAllowlist matches the sensor container's `envFrom`, so on Autopilot the sensor loads your `falconSecret` secret whole, instead of reading single keys from it, as the Falcon sensor Helm chart does.
+
+* `falconSecret.secretName` must be `"falcon-node-sensor-secret"`. Any other K8s secret name for the `falconSecret` option is disallowed, and the FalconNodeSensor reports the allowed name in its `Failed` condition (`FalconSecretInvalid`) and is not deployed.
+* `falconSecret.namespace` must be the `installNamespace` of the FalconNodeSensor, because pods can only read secrets in their own namespace.
+* The provisioning token has to come from this secret: an operator-owned secret is not allowlisted, so `falcon.provisioning_token` set in the resource is not supported on Autopilot.
+* The secret's keys are the sensor environment variable names: `FALCONCTL_OPT_CID` and `FALCONCTL_OPT_PROVISIONING_TOKEN` (both optional), together with the `falcon-client-id` and `falcon-client-secret` keys the operator reads for its own API calls. Because the secret is loaded whole, the sensor container also sees `falcon-client-id` and `falcon-client-secret` as environment variables with those names, which the sensor ignores.
+
+```shell
+kubectl create secret generic falcon-node-sensor-secret -n falcon-system \
+--from-literal=falcon-client-id=$FALCON_CLIENT_ID \
+--from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET \
+--from-literal=FALCONCTL_OPT_CID=$FALCON_CID \
+--from-literal=FALCONCTL_OPT_PROVISIONING_TOKEN=$FALCON_PROVISIONING_TOKEN
+```
+
+When you update the secret, the sensor pods restart on their own and pick up the new values.
 
 ### Enabling GKE Autopilot
 
@@ -454,12 +469,12 @@ To enable GKE Autopilot and deploy the sensor running in user mode, configure th
       value: amd64
 ```
 
-6. If using an existing K8s secret for sensitive Falcon data, make sure your secret name is `falcon-node-sensor-secret`.
+6. If using an existing K8s secret for the Falcon values, make sure your secret name is `falcon-node-sensor-secret` and that it is in the namespace the sensor is installed in.
 
 ```yaml
 falconSecret:
   enabled: true
-  namespace: <falcon-secret-namespace>
+  namespace: <install-namespace>
   secretName: falcon-node-sensor-secret
 ```
 
