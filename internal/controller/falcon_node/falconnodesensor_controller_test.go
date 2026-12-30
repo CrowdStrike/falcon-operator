@@ -10,12 +10,14 @@ import (
 	"github.com/crowdstrike/falcon-operator/internal/controller/common/sensorversion"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 
+	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
@@ -584,6 +586,166 @@ var _ = Describe("FalconNodeSensor controller", func() {
 				Eventually(func() bool {
 					return errors.IsNotFound(k8sClient.Get(ctx, podKey, &corev1.Pod{}))
 				}, 6*time.Second, 500*time.Millisecond).Should(BeTrue())
+			})
+		})
+
+		Context("with a falconSecret in another namespace", func() {
+			const userNamespace = "falcon-node-secrets"
+			const userSecretName = "user-creds"
+			const tokenKey = "FALCONCTL_OPT_PROVISIONING_TOKEN"
+
+			var reconciler *FalconNodeSensorReconciler
+			var recorder *events.FakeRecorder
+			var cancelTracker func()
+
+			reconcileSensor := func(times int) {
+				for range times {
+					_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: sensorNamespacedName})
+					Expect(err).To(Not(HaveOccurred()))
+				}
+			}
+
+			newSensor := func(autopilot bool) *falconv1alpha1.FalconNodeSensor {
+				return &falconv1alpha1.FalconNodeSensor{
+					ObjectMeta: metav1.ObjectMeta{Name: NodeSensorName, Namespace: sensorNamespacedName.Namespace},
+					Spec: falconv1alpha1.FalconNodeSensorSpec{
+						FalconSecret:     falconv1alpha1.FalconSecret{Enabled: true, Namespace: userNamespace, SecretName: userSecretName},
+						Falcon:           falconv1alpha1.FalconUnified{FalconSensor: falconv1alpha1.FalconSensor{CID: &falconCID}},
+						Node:             falconv1alpha1.FalconNodeSensorConfig{Image: "example.com/image:test", GKE: falconv1alpha1.AutoPilot{Enabled: &autopilot}},
+						InstallNamespace: sensorNamespacedName.Namespace,
+					},
+				}
+			}
+
+			// With falconSecret enabled the node sensor configures the Falcon API, so the Secret has client credentials;
+			// the CID in it and the spec's node.image keep the reconcile from calling the API.
+			userSecret := func(token string) *corev1.Secret {
+				return &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: userSecretName, Namespace: userNamespace},
+					Data: map[string][]byte{
+						"falcon-client-id":          []byte("test-client-id"),
+						"falcon-client-secret":      []byte("test-client-secret"),
+						"falcon-cid":                []byte(falconCID),
+						"falcon-provisioning-token": []byte(token),
+					},
+				}
+			}
+
+			failedCondition := func() *metav1.Condition {
+				stored := &falconv1alpha1.FalconNodeSensor{}
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, stored)).To(Succeed())
+				return meta.FindStatusCondition(stored.Status.Conditions, falconv1alpha1.ConditionFailed)
+			}
+
+			BeforeEach(func() {
+				tracker, cancel := sensorversion.NewTestTracker()
+				cancelTracker = cancel
+				recorder = events.NewFakeRecorder(10)
+				reconciler = &FalconNodeSensorReconciler{
+					Client:   k8sClient,
+					Reader:   k8sReader,
+					Scheme:   k8sClient.Scheme(),
+					Recorder: recorder,
+					tracker:  tracker,
+				}
+				ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: userNamespace}}
+				if err := k8sClient.Create(ctx, ns); err != nil && !errors.IsAlreadyExists(err) {
+					Expect(err).NotTo(HaveOccurred())
+				}
+			})
+
+			AfterEach(func() {
+				cancelTracker()
+				for _, key := range []types.NamespacedName{
+					{Name: userSecretName, Namespace: userNamespace},
+					{Name: common.GKEAutoPilotSecretName, Namespace: sensorNamespacedName.Namespace},
+					{Name: NodeSensorName + "-config-secret", Namespace: sensorNamespacedName.Namespace},
+				} {
+					_ = k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}})
+				}
+			})
+
+			It("copies the token from a Secret in another namespace and rolls the pods when it is rotated", func() {
+				Expect(k8sClient.Create(ctx, userSecret("0123abcd"))).To(Succeed())
+				Expect(k8sClient.Create(ctx, newSensor(false))).To(Succeed())
+				reconcileSensor(5)
+
+				copied := &corev1.Secret{}
+				copyKey := types.NamespacedName{Name: NodeSensorName + "-config-secret", Namespace: sensorNamespacedName.Namespace}
+				Expect(k8sClient.Get(ctx, copyKey, copied)).To(Succeed())
+				Expect(string(copied.Data[tokenKey])).To(Equal("0123abcd"))
+				Expect(failedCondition()).To(BeNil())
+				ds := &appsv1.DaemonSet{}
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, ds)).To(Succeed())
+				before := ds.Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation]
+				Expect(before).To(Equal(copied.ResourceVersion))
+
+				By("Rotating the token in the user's Secret")
+				user := &corev1.Secret{}
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(userSecret("")), user)).To(Succeed())
+				user.Data["falcon-provisioning-token"] = []byte("4567cdef")
+				Expect(k8sClient.Update(ctx, user)).To(Succeed())
+				reconcileSensor(1)
+
+				Expect(k8sClient.Get(ctx, copyKey, copied)).To(Succeed())
+				Expect(string(copied.Data[tokenKey])).To(Equal("4567cdef"))
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, ds)).To(Succeed())
+				Expect(ds.Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation]).To(And(Equal(copied.ResourceVersion), Not(Equal(before))))
+			})
+
+			It("reports a missing falconSecret and installs nothing until it exists", func() {
+				Expect(k8sClient.Create(ctx, newSensor(false))).To(Succeed())
+				reconcileSensor(5)
+
+				cond := failedCondition()
+				Expect(cond).NotTo(BeNil())
+				Expect(cond.Reason).To(Equal(falconv1alpha1.ReasonFalconSecretNotFound))
+				Expect(cond.Message).To(ContainSubstring(userNamespace + "/" + userSecretName))
+				Expect(errors.IsNotFound(k8sClient.Get(ctx, sensorNamespacedName, &appsv1.DaemonSet{}))).To(BeTrue())
+				Expect(recorder.Events).To(Receive(ContainSubstring(falconv1alpha1.ReasonFalconSecretNotFound)))
+
+				By("Creating the Secret")
+				Expect(k8sClient.Create(ctx, userSecret("0123abcd"))).To(Succeed())
+				reconcileSensor(5)
+				Expect(failedCondition()).To(BeNil())
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, &appsv1.DaemonSet{})).To(Succeed())
+			})
+
+			It("reports a Secret of the GKE Autopilot name that it does not manage and leaves it alone", func() {
+				Expect(k8sClient.Create(ctx, userSecret("0123abcd"))).To(Succeed())
+				// The legacy Autopilot docs had users create this Secret themselves, in the install namespace.
+				theirs := &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: common.GKEAutoPilotSecretName, Namespace: sensorNamespacedName.Namespace},
+					Data:       map[string][]byte{"falcon-provisioning-token": []byte("0123abcd")},
+				}
+				Expect(k8sClient.Create(ctx, theirs)).To(Succeed())
+				Expect(k8sClient.Create(ctx, newSensor(true))).To(Succeed())
+
+				result := reconcile.Result{}
+				var err error
+				for range 5 {
+					result, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: sensorNamespacedName})
+					Expect(err).NotTo(HaveOccurred())
+				}
+				Expect(result.RequeueAfter).To(Equal(k8sutils.SecretConflictRequeue), "no watch sees the user remove it, so it is retried")
+
+				cond := failedCondition()
+				Expect(cond).NotTo(BeNil())
+				Expect(cond.Reason).To(Equal(falconv1alpha1.ReasonSecretConflict))
+				Expect(cond.Message).To(ContainSubstring(common.GKEAutoPilotSecretName))
+				got := &corev1.Secret{}
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(theirs), got)).To(Succeed())
+				Expect(got.OwnerReferences).To(BeEmpty())
+				Expect(got.Data).To(Equal(theirs.Data))
+
+				By("Removing the user's Secret, which frees the name")
+				Expect(k8sClient.Delete(ctx, theirs)).To(Succeed())
+				reconcileSensor(5)
+				Expect(failedCondition()).To(BeNil())
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(theirs), got)).To(Succeed())
+				stored := &falconv1alpha1.FalconNodeSensor{}
+				Expect(k8sClient.Get(ctx, sensorNamespacedName, stored)).To(Succeed())
+				Expect(metav1.IsControlledBy(got, stored)).To(BeTrue())
 			})
 		})
 

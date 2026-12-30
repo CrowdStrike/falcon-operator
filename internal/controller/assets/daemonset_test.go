@@ -255,6 +255,43 @@ func TestDaemonsetConfigMapName(t *testing.T) {
 	}
 }
 
+func TestDaemonsetSecretName(t *testing.T) {
+	falconNode := falconv1alpha1.FalconNodeSensor{}
+	falconNode.Name = "test-name"
+	autopilot := false
+	falconNode.Spec.Node.GKE.Enabled = &autopilot
+
+	if got, want := DaemonsetSecretName(&falconNode), "test-name-config-secret"; got != want {
+		t.Errorf("DaemonsetSecretName() with Autopilot disabled = %q, want %q", got, want)
+	}
+
+	// The GKE Autopilot WorkloadAllowlist lists the Secret the falcon-sensor Helm chart names, not one derived from the
+	// ConfigMap.
+	autopilot = true
+	if got, want := DaemonsetSecretName(&falconNode), "falcon-node-sensor-secret"; got != want {
+		t.Errorf("DaemonsetSecretName() with Autopilot enabled = %q, want %q", got, want)
+	}
+}
+
+// Catches: the Autopilot sensor container loading a Secret the WorkloadAllowlist does not list, or more envFrom
+// sources than the ConfigMap and the Secret the falcon-sensor Helm chart loads.
+func TestDaemonset_AutopilotLoadsTheAllowlistedConfigMapAndSecret(t *testing.T) {
+	falconNode := falconv1alpha1.FalconNodeSensor{}
+	falconNode.Name = "test"
+	autopilot := true
+	falconNode.Spec.Node.GKE.Enabled = &autopilot
+
+	ds := Daemonset("test-DaemonSet", "testImage", "sa", &falconNode)
+	got := ds.Spec.Template.Spec.Containers[0].EnvFrom
+	want := []corev1.EnvFromSource{
+		{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "falcon-node-sensor-config"}}},
+		{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "falcon-node-sensor-secret"}}},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("sensor container envFrom mismatch (-want +got): %s", diff)
+	}
+}
+
 func TestDaemonset(t *testing.T) {
 	falconNode := falconv1alpha1.FalconNodeSensor{}
 	falconNode.Namespace = "falcon-system"

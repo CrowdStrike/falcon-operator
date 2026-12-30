@@ -10,6 +10,7 @@ import (
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -142,5 +143,72 @@ func TestReconcile_KeepsProvisioningTokenInConfigMapWhenSecretWriteFails(t *test
 	}
 	if got := cm.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]; got != testProvisioningToken {
 		t.Errorf("ConfigMap FALCONCTL_OPT_PROVISIONING_TOKEN = %q, want it kept until the Secret holding it is written", got)
+	}
+}
+
+// Catches: the Autopilot sensor container loading a Secret the WorkloadAllowlist does not list, such as one named
+// after the ConfigMap, or the token not reaching the Secret it does list.
+func TestReconcile_AutopilotWritesAndLoadsTheAllowlistedSecret(t *testing.T) {
+	ctx := context.Background()
+	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{GKE: falconv1alpha1.FalconClusterGuardAutoPilot{Enabled: boolPtr(true)}})
+	n.cfg.Falcon.PToken = testProvisioningToken
+
+	if _, err := n.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+
+	secret := &corev1.Secret{}
+	if err := r.Get(ctx, types.NamespacedName{Name: "falcon-clusterguard-secret", Namespace: testNamespace}, secret); err != nil {
+		t.Fatalf("Get Secret falcon-clusterguard-secret: %v", err)
+	}
+	if got := string(secret.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]); got != testProvisioningToken {
+		t.Errorf("Secret FALCONCTL_OPT_PROVISIONING_TOKEN = %q, want %q", got, testProvisioningToken)
+	}
+	derived := pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardNodeSensorConfigMapName)
+	if err := r.Get(ctx, types.NamespacedName{Name: derived, Namespace: testNamespace}, &corev1.Secret{}); err == nil {
+		t.Errorf("Secret %s exists on Autopilot, which the WorkloadAllowlist does not list", derived)
+	}
+
+	envFrom := getSensorDaemonSet(t, r).Spec.Template.Spec.Containers[0].EnvFrom
+	if len(envFrom) != 2 || envFrom[0].ConfigMapRef == nil || envFrom[0].ConfigMapRef.Name != pkgcommon.ClusterGuardNodeSensorConfigMapName ||
+		!loadsSecret(envFrom, "falcon-clusterguard-secret") {
+		t.Errorf("sensor container envFrom = %+v, want the ConfigMap and falcon-clusterguard-secret", envFrom)
+	}
+}
+
+// Catches: disabling the node sensor after it ran on Autopilot leaving its Secret, which holds the provisioning token.
+func TestCleanup_DeletesTheAutopilotSecret(t *testing.T) {
+	ctx := context.Background()
+	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
+		GKE:            falconv1alpha1.FalconClusterGuardAutoPilot{Enabled: boolPtr(true)},
+		DisableCleanup: boolPtr(true),
+	})
+	n.cfg.Falcon.PToken = testProvisioningToken
+	if _, err := n.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+
+	if _, err := n.Cleanup(ctx); err != nil {
+		t.Fatalf("Cleanup() error: %v", err)
+	}
+	if err := r.Get(ctx, types.NamespacedName{Name: "falcon-clusterguard-secret", Namespace: testNamespace}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
+		t.Errorf("Secret falcon-clusterguard-secret after Cleanup: err = %v, want not found", err)
+	}
+}
+
+// Catches: Cleanup deleting a Secret of the Autopilot name that the user created, which it does not control.
+func TestCleanup_KeepsAUserSecretOfTheAutopilotName(t *testing.T) {
+	ctx := context.Background()
+	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{DisableCleanup: boolPtr(true)})
+	user := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "falcon-clusterguard-secret", Namespace: testNamespace}}
+	if err := r.Create(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := n.Cleanup(ctx); err != nil {
+		t.Fatalf("Cleanup() error: %v", err)
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(user), &corev1.Secret{}); err != nil {
+		t.Errorf("the user's Secret falcon-clusterguard-secret was removed: %v", err)
 	}
 }
