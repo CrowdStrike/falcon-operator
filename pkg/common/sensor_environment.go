@@ -77,9 +77,14 @@ func SensitiveSecretName(configMapName string) string {
 // is required, like the ConfigMap source, so a missing Secret blocks the pod rather than starting the sensor without
 // its credentials.
 func SensitiveEnvFrom(configMapName string) corev1.EnvFromSource {
+	return SecretEnvFrom(SensitiveSecretName(configMapName))
+}
+
+// SecretEnvFrom is SensitiveEnvFrom for the Secret secretName.
+func SecretEnvFrom(secretName string) corev1.EnvFromSource {
 	return corev1.EnvFromSource{
 		SecretRef: &corev1.SecretEnvSource{
-			LocalObjectReference: corev1.LocalObjectReference{Name: SensitiveSecretName(configMapName)},
+			LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
 		},
 	}
 }

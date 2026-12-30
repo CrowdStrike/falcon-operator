@@ -593,7 +593,7 @@ func (r *FalconNodeSensorReconciler) handlePriorityClass(ctx context.Context, no
 // handleSensitiveSecret syncs the Secret holding the sensitive keys of the sensor configuration and returns its
 // resourceVersion, which the DaemonSet records on its pod template so that a credential change restarts the pods.
 func (r *FalconNodeSensorReconciler) handleSensitiveSecret(ctx context.Context, config *node.ConfigCache, nodesensor *falconv1alpha1.FalconNodeSensor) (string, error) {
-	return k8sutils.SyncSensitiveSecret(ctx, r.Client, r.Reader, r.Scheme, nodesensor, assets.DaemonsetConfigMapName(nodesensor),
+	return k8sutils.SyncSecret(ctx, r.Client, r.Reader, r.Scheme, nodesensor, assets.DaemonsetSecretName(nodesensor),
 		nodesensor.Spec.InstallNamespace, common.FalconKernelSensor, config.SensitiveEnvVars())
 }
 
