@@ -27,11 +27,14 @@ Credentials:
   falcon.provisioning_token from the manifest and writes them to a separate Secret manifest (default
   <output>-secret.yaml, see --secret-output), then points falconSecret at it. The Secret holds the keys
   falcon-client-id, falcon-client-secret and falcon-provisioning-token, whichever the source had.
-  A source that already enables falconSecret keeps it and nothing is copied into a new Secret. The Secret goes
-  in --secret-namespace (default falcon-secrets), not the install namespace: the namespace of a legacy
-  resource is deleted along with it. The Secret manifest contains the credentials in clear text, so store it
-  securely and delete it once it is applied. FalconClusterGuard supports one provisioning token for every
-  component, so a per-component provisioning_token that differs from it is dropped with a warning.
+  A source that already enables falconSecret keeps it and nothing is copied into a new Secret; a warning says
+  when it names a Secret in a legacy install namespace, which is deleted with the legacy resource. The Secret
+  goes in --secret-namespace (default falcon-secrets), not the install namespace, for the same reason. The
+  operator copies the values each component uses from it into a Secret it manages, so it may be in any
+  namespace. The Secret manifest contains the credentials in clear text, so store it securely and delete it
+  once it is applied. FalconClusterGuard supports one provisioning token for every component, so a
+  per-component provisioning_token that differs from it is dropped with a warning. The container sensor stays
+  on the FalconDeployment, so an inline aitap.aidrCollectorApiToken is left in place with a warning.
 
 Shared credentials:
   falcon_api and falconSecret from a deployed component's sub-spec merge key by key over the
@@ -194,6 +197,14 @@ _KINDS = {
     "FalconAdmission":     ("falconAdmission",        "deployAdmissionController"),
     "FalconContainer":     ("falconContainerSensor",  "deployContainerSensor"),
     "FalconImageAnalyzer": ("falconImageAnalyzer",    "deployImageAnalyzer"),
+}
+
+# CRD defaults of the install namespace of each legacy kind the migration removes. Each of them owns its install
+# namespace, which is deleted along with it.
+_LEGACY_INSTALL_NAMESPACES = {
+    "falconNodeSensor":    "falcon-system",
+    "falconAdmission":     "falcon-kac",
+    "falconImageAnalyzer": "falcon-iar",
 }
 
 # FalconDeployment CRD defaults for deploy flags left out of a manifest.
@@ -488,6 +499,47 @@ def _needs_falcon_api(fcg: CommentedMap) -> bool:
     image_analyzer = fcg.get("imageAnalyzer")
     iar_enabled = isinstance(image_analyzer, dict) and image_analyzer.get("enabled") is True
     return not private or iar_enabled
+
+
+def _legacy_install_namespaces(spec: CommentedMap, deployed: dict[str, bool]) -> set[str]:
+    """The install namespaces of the deployed legacy components the migration removes. Each is deleted with its CR."""
+    namespaces = set()
+    for kind, (sub_key, flag) in _KINDS.items():
+        if kind == "FalconContainer" or not deployed[flag]:
+            continue
+        sub = spec.get(sub_key)
+        ns = sub.get("installNamespace") if isinstance(sub, dict) else None
+        namespaces.add(ns if not _is_unset(ns) else _LEGACY_INSTALL_NAMESPACES[sub_key])
+    return namespaces
+
+
+def _warn_falcon_secret_in_legacy_namespace(spec: CommentedMap, legacy_namespaces: set[str], warnings: list) -> None:
+    """Warn when falconSecret names a Secret in a namespace that deleting a legacy CR deletes."""
+    falcon_secret = spec.get("falconSecret")
+    if not (isinstance(falcon_secret, dict) and falcon_secret.get("enabled") is True):
+        return
+    namespace = falcon_secret.get("namespace")
+    if namespace not in legacy_namespaces:
+        return
+    warnings.append(
+        f"falconSecret names the Secret {namespace}/{falcon_secret.get('secretName')}, in a namespace that deleting the "
+        f"legacy resource deletes along with the Secret; copy the Secret to another namespace and set "
+        f"spec.falconSecret.namespace to it before you delete the legacy resources"
+    )
+
+
+def _warn_inline_aidr_token(spec: CommentedMap, warnings: list) -> None:
+    """Warn about an AI-DR collector token set in the container sensor, which stays on the FalconDeployment unchanged.
+
+    The warning names the field, never the value.
+    """
+    aitap = ((spec.get("falconContainerSensor") or {}).get("injector") or {}).get("aitap")
+    if isinstance(aitap, dict) and not _is_unset(aitap.get("aidrCollectorApiToken")):
+        warnings.append(
+            "falconContainerSensor.injector.aitap.aidrCollectorApiToken is set in the manifest and was left in place, "
+            "since the container sensor stays on the FalconDeployment; to keep it out of the resource, create the AI-DR "
+            "Secret yourself and set aitap.useExistingSecret with aitap.aidrSecretName instead"
+        )
 
 
 def _move_credentials_to_secret(spec: CommentedMap, fcg: CommentedMap, deployed: dict[str, bool], warnings: list,
@@ -1002,6 +1054,7 @@ def migrate(doc: CommentedMap, warnings: list, secrets: list | None = None,
         doc["spec"] = spec
 
     deployed = {flag: _deployed(spec, flag) for _, flag in _KINDS.values()}
+    legacy_namespaces = _legacy_install_namespaces(spec, deployed)
     node_sensor_enabled = deployed["deployNodeSensor"]
     admission_enabled = deployed["deployAdmissionController"]
     image_analyzer_enabled = deployed["deployImageAnalyzer"]
@@ -1072,6 +1125,8 @@ def migrate(doc: CommentedMap, warnings: list, secrets: list | None = None,
         if has_credentials:
             warnings.append("inline credentials were removed from the manifest and no Secret was generated")
     _move_credentials_to_secret(spec, fcg, deployed, warnings, secrets, secret_name, secret_namespace)
+    _warn_falcon_secret_in_legacy_namespace(spec, legacy_namespaces, warnings)
+    _warn_inline_aidr_token(spec, warnings)
 
     _group_deploy_flags(spec)
 
