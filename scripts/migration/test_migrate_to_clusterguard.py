@@ -2669,6 +2669,60 @@ def test_existing_falcon_secret_is_kept_and_nothing_secret_is_copied():
     assert not any("Secret" in w for w in warnings)
 
 
+def test_inline_aidr_token_on_the_container_sensor_is_warned():
+    """The container sensor stays on the FalconDeployment, so its AI-DR token is not moved; never print the value."""
+    spec, warnings, _ = run_secrets("""\
+  deployNodeSensor: true
+  deployContainerSensor: true
+  falconContainerSensor:
+    injector:
+      aitap:
+        aidrCollectorApiToken: AIDR_TOKEN_VALUE
+""")
+    assert spec["falconContainerSensor"]["injector"]["aitap"]["aidrCollectorApiToken"] == "AIDR_TOKEN_VALUE"
+    assert any("falconContainerSensor.injector.aitap.aidrCollectorApiToken" in w and "useExistingSecret" in w for w in warnings)
+    assert not any("AIDR_TOKEN_VALUE" in w for w in warnings)
+
+
+def test_kept_falcon_secret_in_a_legacy_install_namespace_is_warned():
+    """Deleting the legacy resource deletes its install namespace, and the Secret in it."""
+    spec, warnings, secrets = run_secrets("""\
+  deployNodeSensor: true
+  falconSecret:
+    enabled: true
+    namespace: falcon-system
+    secretName: falcon-node-sensor-secret
+  falconNodeSensor:
+    installNamespace: falcon-system
+""")
+    assert secrets == []
+    assert spec["falconSecret"]["namespace"] == "falcon-system"
+    assert any("falcon-system/falcon-node-sensor-secret" in w and "deleting the legacy resource deletes" in w for w in warnings)
+
+
+def test_kept_falcon_secret_in_a_default_legacy_install_namespace_is_warned():
+    """A legacy component left at its default install namespace still owns it."""
+    _, warnings, _ = run_secrets("""\
+  deployAdmissionController: true
+  falconSecret:
+    enabled: true
+    namespace: falcon-kac
+    secretName: creds
+""")
+    assert any("falcon-kac/creds" in w and "deleting the legacy resource deletes" in w for w in warnings)
+
+
+def test_kept_falcon_secret_elsewhere_is_not_warned():
+    _, warnings, _ = run_secrets("""\
+  deployNodeSensor: true
+  falconSecret:
+    enabled: true
+    namespace: falcon-secrets
+    secretName: creds
+""")
+    assert not any("deleting the legacy resource deletes" in w for w in warnings)
+
+
 def test_existing_falcon_secret_with_inline_credentials_keeps_the_secret_and_drops_inline_values():
     spec, warnings, secrets = run_secrets("""\
   falconSecret:
