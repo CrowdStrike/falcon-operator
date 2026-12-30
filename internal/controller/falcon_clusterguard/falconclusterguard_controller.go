@@ -16,7 +16,9 @@ import (
 	"github.com/crowdstrike/falcon-operator/internal/controller/components/image_analyzer"
 	"github.com/crowdstrike/falcon-operator/internal/controller/components/node_sensor"
 	"github.com/crowdstrike/falcon-operator/internal/controller/predicates"
+	"github.com/crowdstrike/falcon-operator/internal/controller/secretwatch"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
+	"github.com/crowdstrike/falcon-operator/pkg/falcon_secret"
 	"github.com/crowdstrike/falcon-operator/version"
 	"github.com/go-logr/logr"
 	arv1 "k8s.io/api/admissionregistration/v1"
@@ -27,10 +29,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -60,7 +64,12 @@ type FalconClusterGuardReconciler struct {
 	RuntimeScheme        *runtime.Scheme
 	OpenShift            bool
 	CertManagerInstalled bool
-	log                  logr.Logger
+	Recorder             events.EventRecorder
+	// SecretCache is a metadata-only cache of every Secret. When set, the controller reconciles a resource when the
+	// Secret its falconSecret names is written, so a rotation reaches the pods through the operator's copies.
+	SecretCache    cache.Cache
+	secretProblems commonctrl.FalconSecretWarner
+	log            logr.Logger
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -91,6 +100,9 @@ func (r *FalconClusterGuardReconciler) SetupWithManager(mgr ctrl.Manager) error 
 	if r.CertManagerInstalled {
 		b = b.Owns(&certv1.Certificate{}, builder.WithPredicates(labelPredicate)).
 			Owns(&certv1.Issuer{}, builder.WithPredicates(labelPredicate))
+	}
+	if r.SecretCache != nil {
+		b = b.WatchesRawSource(secretwatch.Source(r.SecretCache, secretwatch.ClusterGuards(mgr.GetClient())))
 	}
 	return b.Complete(r)
 }
@@ -208,6 +220,16 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: legacyConflictRequeue}, nil
+	}
+
+	// The image analyzer cannot run without the Falcon API client credentials.
+	var requiredKeys []string
+	if falconClusterGuard.Spec.ImageAnalyzer.IsEnabled() {
+		requiredKeys = []string{falcon_secret.ClientIDKey, falcon_secret.ClientSecretKey}
+	}
+	if stop, err := r.falconSecretReport().Check(ctx, r.Client, r.Reader, req, r.log, falconClusterGuard,
+		&falconClusterGuard.Status.Conditions, falconClusterGuard.Spec.FalconSecret, requiredKeys...); stop || err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// The FalconSecret is the only source of credentials and is read into a local value, never onto the resource.
@@ -382,7 +404,7 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 			}
 		}
 		if result, err := clusterGuardController.Reconcile(ctx); err != nil || result.RequeueAfter > 0 {
-			return result, err
+			return r.componentResult(ctx, req, falconClusterGuard, result, err)
 		}
 	} else if err := clusterGuardController.Cleanup(ctx); err != nil {
 		return ctrl.Result{}, err
@@ -390,7 +412,7 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	if nodeSensorEnabled {
 		if result, err := nodeSensor.Reconcile(ctx); err != nil || result.RequeueAfter > 0 {
-			return result, err
+			return r.componentResult(ctx, req, falconClusterGuard, result, err)
 		}
 	} else {
 		if result, err := nodeSensor.Cleanup(ctx); err != nil || result.RequeueAfter > 0 {
@@ -405,7 +427,7 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	if imageAnalyzerEnabled {
 		if result, err := imageAnalyzer.Reconcile(ctx); err != nil || result.RequeueAfter > 0 {
-			return result, err
+			return r.componentResult(ctx, req, falconClusterGuard, result, err)
 		}
 	} else if err := imageAnalyzer.Cleanup(ctx); err != nil {
 		return ctrl.Result{}, err
@@ -426,6 +448,12 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 	if base.UseCertManager() {
 		readyConditions = append(readyConditions, falconv1alpha1.ConditionCertManagerReady)
 	}
+	// Every enabled component wrote its Secret, so a conflict an earlier reconcile reported is gone.
+	if err := r.falconSecretReport().Report(ctx, r.Client, req, r.log, falconClusterGuard, &falconClusterGuard.Status.Conditions,
+		nil, commonctrl.SecretConflictReasons...); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	if ready, reason, message := componentsReadiness(falconClusterGuard.Status.Conditions, readyConditions); !ready {
 		r.logNotReady(falconClusterGuard.Status.Conditions, readyConditions)
 		if err := r.setCondition(ctx, req, falconClusterGuard, generation,
@@ -524,4 +552,20 @@ func (r *FalconClusterGuardReconciler) logNotReady(conditions []metav1.Condition
 				"message", c.Message, "requeueAfter", commonctrl.WorkloadNotReadyRequeue)
 		}
 	}
+}
+
+// falconSecretReport reports credential problems on the FalconClusterGuard.
+func (r *FalconClusterGuardReconciler) falconSecretReport() commonctrl.FalconSecretReport {
+	return commonctrl.FalconSecretReport{Recorder: r.Recorder, Warner: &r.secretProblems}
+}
+
+// componentResult returns the result of a component reconcile that stopped. A Secret of the name the component
+// writes that the operator does not manage is reported on the FalconClusterGuard, since the user fixes it.
+func (r *FalconClusterGuardReconciler) componentResult(ctx context.Context, req ctrl.Request, fcg *falconv1alpha1.FalconClusterGuard,
+	result ctrl.Result, err error) (ctrl.Result, error) {
+	if commonctrl.AsFalconSecretProblem(err) == nil {
+		return result, err
+	}
+	sync, err := r.falconSecretReport().Synced(ctx, r.Client, req, r.log, fcg, &fcg.Status.Conditions, err)
+	return sync.Result(), err
 }

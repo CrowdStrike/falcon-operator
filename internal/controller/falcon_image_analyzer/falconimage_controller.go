@@ -11,8 +11,10 @@ import (
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	"github.com/crowdstrike/falcon-operator/internal/controller/assets"
 	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
+	"github.com/crowdstrike/falcon-operator/internal/controller/secretwatch"
 	"github.com/crowdstrike/falcon-operator/pkg/aws"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
+	"github.com/crowdstrike/falcon-operator/pkg/falcon_secret"
 	"github.com/crowdstrike/falcon-operator/pkg/registry/pulltoken"
 	"github.com/crowdstrike/falcon-operator/pkg/tls"
 	"github.com/crowdstrike/falcon-operator/version"
@@ -32,6 +34,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -44,12 +47,16 @@ type FalconImageAnalyzerReconciler struct {
 	Recorder  events.EventRecorder
 	OpenShift bool
 
-	deprecations k8sutils.DeprecationWarner
+	deprecations   k8sutils.DeprecationWarner
+	secretProblems k8sutils.FalconSecretWarner
+	// SecretCache is a metadata-only cache of every Secret. When set, the controller reconciles a resource when the
+	// Secret its falconSecret names is written, so a rotation reaches the pods through the operator's copy.
+	SecretCache cache.Cache
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *FalconImageAnalyzerReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&falconv1alpha1.FalconImageAnalyzer{}).
 		Owns(&corev1.Namespace{}).
 		Owns(&corev1.ConfigMap{}).
@@ -57,8 +64,11 @@ func (r *FalconImageAnalyzerReconciler) SetupWithManager(mgr ctrl.Manager) error
 		Owns(&corev1.Service{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.ServiceAccount{}).
-		Owns(&rbacv1.ClusterRoleBinding{}).
-		Complete(r)
+		Owns(&rbacv1.ClusterRoleBinding{})
+	if r.SecretCache != nil {
+		b = b.WatchesRawSource(secretwatch.Source(r.SecretCache, secretwatch.ImageAnalyzers(mgr.GetClient())))
+	}
+	return b.Complete(r)
 }
 
 func (r *FalconImageAnalyzerReconciler) GetK8sClient() client.Client {
@@ -233,6 +243,12 @@ func (r *FalconImageAnalyzerReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{}, err
 	}
 
+	// The image analyzer cannot run without the Falcon API client credentials.
+	report := k8sutils.FalconSecretReport{Recorder: r.Recorder, Warner: &r.secretProblems}
+	if stop, err := report.Check(ctx, r.Client, r.Reader, req, log, falconImageAnalyzer, &falconImageAnalyzer.Status.Conditions,
+		falconImageAnalyzer.Spec.FalconSecret, falcon_secret.ClientIDKey, falcon_secret.ClientSecretKey); stop || err != nil {
+		return ctrl.Result{}, err
+	}
 	if falconImageAnalyzer.Spec.FalconSecret.Enabled {
 		if err = r.injectFalconSecretData(ctx, falconImageAnalyzer, log); err != nil {
 			return ctrl.Result{}, err
@@ -240,8 +256,8 @@ func (r *FalconImageAnalyzerReconciler) Reconcile(ctx context.Context, req ctrl.
 	}
 
 	configUpdated, sensitiveVersion, err := r.reconcileConfigMap(ctx, req, log, falconImageAnalyzer)
-	if err != nil {
-		return ctrl.Result{}, err
+	if result, err := report.Synced(ctx, r.Client, req, log, falconImageAnalyzer, &falconImageAnalyzer.Status.Conditions, err); result != k8sutils.SyncContinue {
+		return result.Result(), err
 	}
 
 	_, err = r.reconcileIARTLSSecret(ctx, req, log, falconImageAnalyzer)

@@ -33,7 +33,7 @@ func (r *FalconContainerReconciler) reconcileConfigMap(ctx context.Context, log 
 	}
 	sensitiveVersion, err := r.reconcileSensitiveSecret(ctx, falconContainer, sensitive)
 	if err != nil {
-		return "", fmt.Errorf("failed to reconcile injector sensitive Secret: %v", err)
+		return "", fmt.Errorf("failed to reconcile injector sensitive Secret: %w", err)
 	}
 	_, err = r.applyConfigMap(ctx, log, falconContainer, configMap)
 	return sensitiveVersion, err

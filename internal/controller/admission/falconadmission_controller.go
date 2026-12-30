@@ -11,6 +11,7 @@ import (
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	"github.com/crowdstrike/falcon-operator/internal/controller/assets"
 	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
+	"github.com/crowdstrike/falcon-operator/internal/controller/secretwatch"
 	"github.com/crowdstrike/falcon-operator/pkg/aws"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/falcon-operator/pkg/registry/pulltoken"
@@ -32,6 +33,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -44,12 +46,16 @@ type FalconAdmissionReconciler struct {
 	Recorder  events.EventRecorder
 	OpenShift bool
 
-	deprecations k8sutils.DeprecationWarner
+	deprecations   k8sutils.DeprecationWarner
+	secretProblems k8sutils.FalconSecretWarner
+	// SecretCache is a metadata-only cache of every Secret. When set, the controller reconciles a resource when the
+	// Secret its falconSecret names is written, so a rotation reaches the pods through the operator's copy.
+	SecretCache cache.Cache
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *FalconAdmissionReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&falconv1alpha1.FalconAdmission{}).
 		Owns(&corev1.Namespace{}).
 		Owns(&corev1.ConfigMap{}).
@@ -57,8 +63,11 @@ func (r *FalconAdmissionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.Secret{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
-		Owns(&arv1.ValidatingWebhookConfiguration{}).
-		Complete(r)
+		Owns(&arv1.ValidatingWebhookConfiguration{})
+	if r.SecretCache != nil {
+		b = b.WatchesRawSource(secretwatch.Source(r.SecretCache, secretwatch.Admissions(mgr.GetClient())))
+	}
+	return b.Complete(r)
 }
 
 func (r *FalconAdmissionReconciler) GetK8sClient() client.Client {
@@ -262,6 +271,11 @@ func (r *FalconAdmissionReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, err
 	}
 
+	report := k8sutils.FalconSecretReport{Recorder: r.Recorder, Warner: &r.secretProblems}
+	if stop, err := report.Check(ctx, r.Client, r.Reader, req, log, falconAdmission, &falconAdmission.Status.Conditions,
+		falconAdmission.Spec.FalconSecret); stop || err != nil {
+		return ctrl.Result{}, err
+	}
 	if falconAdmission.Spec.FalconSecret.Enabled {
 		if err = r.injectFalconSecretData(ctx, falconAdmission, log); err != nil {
 			return ctrl.Result{}, err
@@ -270,8 +284,8 @@ func (r *FalconAdmissionReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	// The Secret must exist before the ConfigMap loses the sensitive keys and before the Deployment references it.
 	sensitiveVersion, err := r.reconcileSensitiveSecret(ctx, falconAdmission)
-	if err != nil {
-		return ctrl.Result{}, err
+	if result, err := report.Synced(ctx, r.Client, req, log, falconAdmission, &falconAdmission.Status.Conditions, err); result != k8sutils.SyncContinue {
+		return result.Result(), err
 	}
 
 	configUpdated, err := r.reconcileConfigMap(ctx, req, log, falconAdmission)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 
+	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	"github.com/crowdstrike/falcon-operator/internal/controller/assets"
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
 	corev1 "k8s.io/api/core/v1"
@@ -23,7 +24,14 @@ import (
 // rather than a hash of the data, which would let anyone who can read the workload brute-force a short token.
 func SyncSensitiveSecret(ctx context.Context, c client.Client, reader client.Reader, scheme *runtime.Scheme, owner client.Object,
 	configMapName, namespace, component string, data map[string][]byte) (string, error) {
-	desired := assets.Secret(pkgcommon.SensitiveSecretName(configMapName), namespace, component, data, corev1.SecretTypeOpaque)
+	return SyncSecret(ctx, c, reader, scheme, owner, pkgcommon.SensitiveSecretName(configMapName), namespace, component, data)
+}
+
+// SyncSecret is SyncSensitiveSecret for a Secret named secretName, for a workload whose Secret name is fixed rather
+// than derived from its ConfigMap, such as the node sensor on GKE Autopilot.
+func SyncSecret(ctx context.Context, c client.Client, reader client.Reader, scheme *runtime.Scheme, owner client.Object,
+	secretName, namespace, component string, data map[string][]byte) (string, error) {
+	desired := assets.Secret(secretName, namespace, component, data, corev1.SecretTypeOpaque)
 
 	existing := &corev1.Secret{}
 	err := pkgcommon.GetNamespacedObject(ctx, c, reader, types.NamespacedName{Name: desired.Name, Namespace: namespace}, existing)
@@ -41,8 +49,12 @@ func SyncSensitiveSecret(ctx context.Context, c client.Client, reader client.Rea
 
 	// A Secret of the same name that owner does not control may be the user's, so it is never taken over or written.
 	if !metav1.IsControlledBy(existing, owner) {
-		return "", fmt.Errorf("secret %s/%s already exists and is not managed by %s %s: rename or remove it",
-			namespace, desired.Name, owner.GetObjectKind().GroupVersionKind().Kind, owner.GetName())
+		return "", &FalconSecretProblem{
+			Reason: falconv1alpha1.ReasonSecretConflict,
+			Message: fmt.Sprintf("secret %s/%s already exists and is not managed by %s %s; the operator creates it to hold "+
+				"the credentials the workload loads: rename or remove it", namespace, desired.Name,
+				owner.GetObjectKind().GroupVersionKind().Kind, owner.GetName()),
+		}
 	}
 
 	// The labels put the Secret in the manager cache, so they are restored if they were removed.
