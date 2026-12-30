@@ -231,6 +231,16 @@ func DaemonsetConfigMapName(node *falconv1alpha1.FalconNodeSensor) string {
 	return node.Name + "-config"
 }
 
+// DaemonsetSecretName returns the name of the operator-owned Secret holding the sensitive keys split from the
+// ConfigMap. On GKE Autopilot the WorkloadAllowlist lists the sensor container's envFrom by name, so it is the name the
+// allowlist expects there.
+func DaemonsetSecretName(node *falconv1alpha1.FalconNodeSensor) string {
+	if *node.Spec.Node.GKE.Enabled {
+		return common.GKEAutoPilotSecretName
+	}
+	return common.SensitiveSecretName(DaemonsetConfigMapName(node))
+}
+
 func Daemonset(dsName, image, serviceAccount string, node *falconv1alpha1.FalconNodeSensor) *appsv1.DaemonSet {
 	dsType := "daemonset"
 	privileged := true
@@ -336,7 +346,7 @@ func Daemonset(dsName, image, serviceAccount string, node *falconv1alpha1.Falcon
 									},
 								},
 								// Sensitive values live in a Secret rather than the ConfigMap.
-								common.SensitiveEnvFrom(DaemonsetConfigMapName(node)),
+								common.SecretEnvFrom(DaemonsetSecretName(node)),
 							},
 							VolumeMounts: []corev1.VolumeMount{
 								{

@@ -87,11 +87,26 @@ func (n *NodeSensor) reconcileConfigMap(ctx context.Context) error {
 	return n.syncConfigMap(ctx, cm, "FalconClusterGuard sensor")
 }
 
+// secretName returns the name of the operator-owned Secret holding the sensitive keys split from the ConfigMap. On GKE
+// Autopilot the WorkloadAllowlist lists the sensor container's envFrom by name, so it is the name the allowlist expects
+// there.
+func (n *NodeSensor) secretName() string {
+	if n.autopilot() {
+		return pkgcommon.ClusterGuardGKEAutoPilotSecretName
+	}
+	return pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardNodeSensorConfigMapName)
+}
+
+// autopilot reports whether the node sensor runs on GKE Autopilot.
+func (n *NodeSensor) autopilot() bool {
+	return n.cfg.NodeSensor.GKE.Enabled != nil && *n.cfg.NodeSensor.GKE.Enabled
+}
+
 // reconcileSensitiveSecret syncs the Secret holding the sensitive keys and records its resourceVersion, which the
 // DaemonSet's config checksum includes so a credential change rolls the pods.
 func (n *NodeSensor) reconcileSensitiveSecret(ctx context.Context) error {
-	version, err := k8sutils.SyncSensitiveSecret(ctx, n.r, n.r.GetK8sReader(), n.r.GetScheme(), n.cfg.Owner,
-		pkgcommon.ClusterGuardNodeSensorConfigMapName, n.cfg.InstallNamespace, pkgcommon.ClusterGuardComponentName, n.sensitiveData())
+	version, err := k8sutils.SyncSecret(ctx, n.r, n.r.GetK8sReader(), n.r.GetScheme(), n.cfg.Owner,
+		n.secretName(), n.cfg.InstallNamespace, pkgcommon.ClusterGuardComponentName, n.sensitiveData())
 	if err != nil {
 		return err
 	}
@@ -102,6 +117,6 @@ func (n *NodeSensor) reconcileSensitiveSecret(ctx context.Context) error {
 // configChecksum hashes the ConfigMap data and the sensitive Secret's resourceVersion, never the sensitive data itself.
 func (n *NodeSensor) configChecksum() string {
 	cm := n.configMap()
-	cm.Data[pkgcommon.SensitiveSecretName(cm.Name)+"/resourceVersion"] = n.sensitiveVersion
+	cm.Data[n.secretName()+"/resourceVersion"] = n.sensitiveVersion
 	return pkgcommon.ConfigMapChecksum(cm)
 }
