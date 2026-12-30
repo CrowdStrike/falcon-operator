@@ -6,9 +6,11 @@ import (
 	"testing"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
+	commonctrl "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -163,5 +165,47 @@ func TestReconcile_CrowdStrikeRegistryWithoutCredentialsFails(t *testing.T) {
 	}
 	if err != nil && !strings.Contains(err.Error(), "falconSecret") {
 		t.Errorf("Reconcile() error = %v, want one naming falconSecret", err)
+	}
+}
+
+// Catches: a missing falconSecret only failing the reconcile, without telling the user on the FalconClusterGuard.
+func TestReconcile_MissingFalconSecretSetsCondition(t *testing.T) {
+	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
+		s.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: "falcon-secrets", SecretName: "missing"}
+	})
+
+	_, fcg := reconcileFCG(t, r, c)
+
+	cond := meta.FindStatusCondition(fcg.Status.Conditions, falconv1alpha1.ConditionFailed)
+	if cond == nil || cond.Reason != falconv1alpha1.ReasonFalconSecretNotFound {
+		t.Fatalf("Failed condition = %+v, want reason %s", cond, falconv1alpha1.ReasonFalconSecretNotFound)
+	}
+}
+
+// Catches: a component's Secret name being taken by one the operator does not manage only reaching the operator log,
+// and the condition staying after the user frees the name.
+func TestReconcile_ComponentSecretConflictSetsConditionAndClears(t *testing.T) {
+	theirs := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "falcon-clusterguard-secret", Namespace: cmNamespace}}
+	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
+		s.Falcon.CID = ptr.To(firstCID)
+		s.NodeSensor.GKE.Enabled = ptr.To(true)
+	}, theirs)
+
+	result, fcg := reconcileFCG(t, r, c)
+
+	cond := meta.FindStatusCondition(fcg.Status.Conditions, falconv1alpha1.ConditionFailed)
+	if cond == nil || cond.Reason != falconv1alpha1.ReasonSecretConflict || !strings.Contains(cond.Message, theirs.Name) {
+		t.Fatalf("Failed condition = %+v, want reason %s naming %s", cond, falconv1alpha1.ReasonSecretConflict, theirs.Name)
+	}
+	if result.RequeueAfter != commonctrl.SecretConflictRequeue {
+		t.Errorf("RequeueAfter = %v, want %v, since no watch sees the user remove it", result.RequeueAfter, commonctrl.SecretConflictRequeue)
+	}
+
+	if err := c.Delete(context.Background(), theirs); err != nil {
+		t.Fatal(err)
+	}
+	_, fcg = reconcileFCG(t, r, c)
+	if commonctrl.HasFailedReason(fcg.Status.Conditions, falconv1alpha1.ReasonSecretConflict) {
+		t.Errorf("SecretConflict still set after the name was freed: %+v", fcg.Status.Conditions)
 	}
 }

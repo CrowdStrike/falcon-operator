@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -243,4 +244,23 @@ func TestReconcile_KeepsTokenInConfigMapWhenSecretWriteFails(t *testing.T) {
 
 	assert.Equal(t, testProvisionToken, getInjectorConfigMap(t, r).Data[provisionTokenKey],
 		"the ConfigMap lost the token before the Secret holding it was written")
+}
+
+// Catches: a missing falconSecret only failing the reconcile, without telling the user on the resource.
+func TestReconcile_MissingFalconSecretSetsCondition(t *testing.T) {
+	r, fc := newInjectorTest(t)
+	ctx := context.Background()
+	current := &falconv1alpha1.FalconContainer{}
+	require.NoError(t, r.Client.Get(ctx, client.ObjectKeyFromObject(fc), current))
+	current.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: "falcon-secrets", SecretName: "missing"}
+	require.NoError(t, r.Client.Update(ctx, current))
+
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(fc)})
+	require.NoError(t, err, "a missing Secret is the user's to fix, so it is reported rather than retried")
+
+	require.NoError(t, r.Client.Get(ctx, client.ObjectKeyFromObject(fc), current))
+	cond := meta.FindStatusCondition(current.Status.Conditions, falconv1alpha1.ConditionFailed)
+	require.NotNil(t, cond)
+	assert.Equal(t, falconv1alpha1.ReasonFalconSecretNotFound, cond.Reason)
+	assert.Contains(t, cond.Message, "falcon-secrets/missing")
 }
