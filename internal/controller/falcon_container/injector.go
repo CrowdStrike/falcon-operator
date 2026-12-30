@@ -142,6 +142,13 @@ func (r *FalconContainerReconciler) reconcileDeployment(ctx context.Context, log
 		update = true
 	}
 
+	// The credential env that reads the user's falconSecret Secret follows the spec, so moving to or from it takes effect.
+	if env, changed := common.SyncEnvVars(existingDeployment.Spec.Template.Spec.Containers[0].Env,
+		credentialEnvOf(deployment.Spec.Template.Spec.Containers[0].Env), common.FalconSecretEnvNames); changed {
+		existingDeployment.Spec.Template.Spec.Containers[0].Env = env
+		update = true
+	}
+
 	if k8sutils.SetSensitiveVersion(&existingDeployment.Spec.Template, sensitiveVersion) {
 		update = true
 	}
@@ -187,4 +194,9 @@ func (r *FalconContainerReconciler) reconcileDeployment(ctx context.Context, log
 
 	return existingDeployment, nil
 
+}
+
+// credentialEnvOf returns the variables of env that read the user's falconSecret Secret.
+func credentialEnvOf(env []corev1.EnvVar) []corev1.EnvVar {
+	return common.FalconSecretEnvOf(env)
 }

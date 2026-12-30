@@ -17,7 +17,8 @@ metadata:
 spec:
   falconSecret:
     enabled: true
-    namespace: PLEASE_FILL_IN
+    # Must be the namespace the workload is installed in: pods only read secrets in their own namespace.
+    namespace: falcon-system
     secretName: PLEASE_FILL_IN
   falcon_api:
     cloud_region: autodiscover

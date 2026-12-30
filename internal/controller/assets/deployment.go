@@ -192,17 +192,8 @@ func SideCarDeployment(name string, namespace string, component string, imageUri
 							Image:           imageUri,
 							ImagePullPolicy: falconContainer.Spec.Injector.ImagePullPolicy,
 							Command:         common.FalconInjectorCommand,
-							Env:             common.OperatorMetaEnvVars(),
-							EnvFrom: []corev1.EnvFromSource{
-								{
-									ConfigMapRef: &corev1.ConfigMapEnvSource{
-										LocalObjectReference: corev1.LocalObjectReference{
-											Name: injectorConfigMapName,
-										},
-									},
-								},
-								common.SensitiveEnvFrom(injectorConfigMapName),
-							},
+							Env:             append(common.OperatorMetaEnvVars(), tokenEnv(falconContainer.Spec.FalconSecret)...),
+							EnvFrom:         configEnvFrom(injectorConfigMapName, falconContainer.Spec.FalconSecret),
 							Ports: []corev1.ContainerPort{
 								{
 									ContainerPort: *falconContainer.Spec.Injector.ListenPort,
@@ -376,18 +367,8 @@ func ImageAnalyzerDeployment(name string, namespace string, component string, im
 									Protocol:      corev1.ProtocolTCP,
 								},
 							},
-							Env: common.OperatorMetaEnvVars(),
-							EnvFrom: []corev1.EnvFromSource{
-								{
-									ConfigMapRef: &corev1.ConfigMapEnvSource{
-										LocalObjectReference: corev1.LocalObjectReference{
-											Name: name + "-config",
-										},
-									},
-								},
-								// The ConfigMap's sensitive keys.
-								common.SensitiveEnvFrom(name + "-config"),
-							},
+							Env:          append(common.OperatorMetaEnvVars(), apiCredentialEnv(falconImageAnalyzer.Spec.FalconSecret)...),
+							EnvFrom:      configEnvFrom(name+"-config", falconImageAnalyzer.Spec.FalconSecret),
 							VolumeMounts: volumeMounts,
 						},
 					},
@@ -551,8 +532,8 @@ func AdmissionDeployment(name string, namespace string, component string, imageU
 					},
 				},
 			},
-			Env:     falconClientEnv,
-			EnvFrom: admissionEnvFrom(name + "-config"),
+			Env:     append(falconClientEnv, tokenEnv(falconAdmission.Spec.FalconSecret)...),
+			EnvFrom: configEnvFrom(name+"-config", falconAdmission.Spec.FalconSecret),
 			Ports: []corev1.ContainerPort{
 				{
 					ContainerPort: *falconAdmission.Spec.AdmissionConfig.ContainerPort,
@@ -606,8 +587,8 @@ func AdmissionDeployment(name string, namespace string, component string, imageU
 					},
 				},
 			},
-			Env:          common.OperatorMetaEnvVars(),
-			EnvFrom:      admissionEnvFrom(name + "-config"),
+			Env:          append(common.OperatorMetaEnvVars(), tokenEnv(falconAdmission.Spec.FalconSecret)...),
+			EnvFrom:      configEnvFrom(name+"-config", falconAdmission.Spec.FalconSecret),
 			VolumeMounts: admissionDepVolumeMounts(name, registryCAConfigMapName, FalconKac),
 			StartupProbe: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
@@ -660,8 +641,8 @@ func AdmissionDeployment(name string, namespace string, component string, imageU
 					},
 				},
 			},
-			Env:     admissionDepWatcherEnvVars(),
-			EnvFrom: admissionEnvFrom(name + "-config"),
+			Env:     append(admissionDepWatcherEnvVars(), tokenEnv(falconAdmission.Spec.FalconSecret)...),
+			EnvFrom: configEnvFrom(name+"-config", falconAdmission.Spec.FalconSecret),
 			Ports: []corev1.ContainerPort{
 				{
 					ContainerPort: common.FalconAdmissionWatcherPort,
@@ -762,15 +743,37 @@ func AdmissionDeployment(name string, namespace string, component string, imageU
 	}
 }
 
-// admissionEnvFrom loads the sensor ConfigMap and the Secret holding the sensitive keys split from it.
-func admissionEnvFrom(configMapName string) []corev1.EnvFromSource {
-	return []corev1.EnvFromSource{
-		{
-			ConfigMapRef: &corev1.ConfigMapEnvSource{
-				LocalObjectReference: corev1.LocalObjectReference{Name: configMapName},
-			},
+// configEnvFrom loads the sensor ConfigMap and, unless the user's falconSecret supplies the credentials, the
+// operator-owned Secret holding the credentials set inline in the resource. The user's Secret is read per key by
+// tokenEnv and apiCredentialEnv, so it is never loaded whole and no copy of it is made.
+func configEnvFrom(configMapName string, fs falconv1alpha1.FalconSecret) []corev1.EnvFromSource {
+	from := []corev1.EnvFromSource{{
+		ConfigMapRef: &corev1.ConfigMapEnvSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: configMapName},
 		},
-		common.SensitiveEnvFrom(configMapName),
+	}}
+	if !fs.Enabled {
+		from = append(from, common.SensitiveEnvFrom(configMapName))
+	}
+	return from
+}
+
+// tokenEnv reads the provisioning token from the user's falconSecret Secret. The token is optional.
+func tokenEnv(fs falconv1alpha1.FalconSecret) []corev1.EnvVar {
+	if !fs.Enabled {
+		return nil
+	}
+	return []corev1.EnvVar{common.FalconSecretEnv(common.ProvisioningTokenEnvName, fs.SecretName, common.FalconSecretProvisioningTokenKey, true)}
+}
+
+// apiCredentialEnv reads the Falcon API client ID and secret from the user's falconSecret Secret.
+func apiCredentialEnv(fs falconv1alpha1.FalconSecret) []corev1.EnvVar {
+	if !fs.Enabled {
+		return nil
+	}
+	return []corev1.EnvVar{
+		common.FalconSecretEnv(common.AgentClientIDEnvName, fs.SecretName, common.FalconSecretClientIDKey, false),
+		common.FalconSecretEnv(common.AgentClientSecretEnvName, fs.SecretName, common.FalconSecretClientSecretKey, false),
 	}
 }
 
@@ -827,6 +830,7 @@ func ImageAnalyzerDeploymentFromConfig(
 	configMapName string,
 	tlsSecretName string,
 	spec falconv1alpha1.FalconClusterGuardImageAnalyzerSpec,
+	falconSecret falconv1alpha1.FalconSecret,
 ) (*appsv1.Deployment, error) {
 	selectorLabels := common.CRLabels("deployment", name, component)
 	labels := maps.Clone(selectorLabels)
@@ -968,17 +972,8 @@ func ImageAnalyzerDeploymentFromConfig(
 									Protocol:      corev1.ProtocolTCP,
 								},
 							},
-							Env: common.OperatorMetaEnvVars(),
-							EnvFrom: []corev1.EnvFromSource{
-								{
-									ConfigMapRef: &corev1.ConfigMapEnvSource{
-										LocalObjectReference: corev1.LocalObjectReference{
-											Name: configMapName,
-										},
-									},
-								},
-								common.SensitiveEnvFrom(configMapName),
-							},
+							Env:          append(common.OperatorMetaEnvVars(), apiCredentialEnv(falconSecret)...),
+							EnvFrom:      configEnvFrom(configMapName, falconSecret),
 							VolumeMounts: volumeMounts,
 						},
 					},

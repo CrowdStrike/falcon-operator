@@ -63,7 +63,6 @@ const (
 	metricsRoleBindingName          = "falcon-operator-metrics-binding"
 	serviceAccountName              = "falcon-operator-controller-manager"
 	metricsReaderRoleName           = "falcon-operator-metrics-reader"
-	falconSecretNamespace           = "falcon-secrets"
 	falconSecretName                = "falcon-secret"
 	shouldBeRunning                 = true
 	shouldBeTerminated              = false
@@ -220,7 +219,6 @@ var _ = Describe("falcon", Ordered, func() {
 			kacConfig.namespace,        // falcon-kac
 			iarConfig.namespace,        // falcon-iar
 			fcgSidecarConfig.namespace, // falcon-container
-			falconSecretNamespace,      // falcon-secrets
 		}
 
 		for _, ns := range testNamespaces {
@@ -518,7 +516,7 @@ var _ = Describe("falcon", Ordered, func() {
 	Context("Falcon Node Sensor", Label("FalconNodeSensor"), func() {
 		manifest := "./config/samples/falcon_v1alpha1_falconnodesensor.yaml"
 		It("should deploy successfully", func() {
-			addFalconSecretToManifest(manifest)
+			addFalconSecretToManifest(manifest, nodeConfig.namespace)
 			nodeConfig.manageCrdInstance(crApply, manifest)
 			nodeConfig.validateCrStatus()
 			nodeConfig.validateDefaultValues()
@@ -527,9 +525,7 @@ var _ = Describe("falcon", Ordered, func() {
 		It("should cleanup successfully", func() {
 			nodeConfig.manageCrdInstance(crDelete, manifest)
 			nodeConfig.validateRunningStatus(shouldBeTerminated)
-			secretConfig.deleteNamespace()
 			nodeConfig.waitForNamespaceDeletion()
-			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
@@ -537,7 +533,7 @@ var _ = Describe("falcon", Ordered, func() {
 		manifest := "./config/samples/falcon_v1alpha1_falconnodesensor-gke-autopilot.yaml"
 		It("should deploy successfully", func() {
 			// GKE Autopilot requires the secret to be named falcon-node-sensor-secret, which the sample already sets
-			addNamedFalconSecretToManifest(manifest, "falcon-node-sensor-secret", false)
+			addNamedFalconSecretToManifest(manifest, nodeConfig.namespace, "falcon-node-sensor-secret", false)
 			nodeConfig.manageCrdInstance(crApply, manifest)
 			nodeConfig.validateCrStatus()
 			nodeConfig.validateInitContainerReadOnlyRootFilesystem()
@@ -546,16 +542,14 @@ var _ = Describe("falcon", Ordered, func() {
 		It("should cleanup successfully", func() {
 			nodeConfig.manageCrdInstance(crDelete, manifest)
 			nodeConfig.validateRunningStatus(shouldBeTerminated)
-			secretConfig.deleteNamespace()
 			nodeConfig.waitForNamespaceDeletion()
-			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
 	Context("Falcon Admission Controller", Label("FalconAdmission"), func() {
 		manifest := "./config/samples/falcon_v1alpha1_falconadmission.yaml"
 		It("should deploy successfully", func() {
-			addFalconSecretToManifest(manifest)
+			addFalconSecretToManifest(manifest, kacConfig.namespace)
 			kacConfig.manageCrdInstance(crApply, manifest)
 			kacConfig.validateRunningStatus(shouldBeRunning)
 			kacConfig.validateCrStatus()
@@ -567,7 +561,7 @@ var _ = Describe("falcon", Ordered, func() {
 	Context("Falcon Admission Controller", Label("FalconAdmission"), func() {
 		It("should manage falcon-kac-meta configMap changes successfully", func() {
 			manifest := "./config/samples/falcon_v1alpha1_falconadmission_custom_clustername.yaml"
-			addFalconSecretToManifest(manifest)
+			addFalconSecretToManifest(manifest, kacConfig.namespace)
 
 			By("update with a clustom clusterName")
 			EventuallyWithOffset(1, func() error {
@@ -597,9 +591,7 @@ var _ = Describe("falcon", Ordered, func() {
 		It("should cleanup successfully", func() {
 			kacConfig.manageCrdInstance(crDelete, manifest)
 			kacConfig.validateRunningStatus(shouldBeTerminated)
-			secretConfig.deleteNamespace()
 			kacConfig.waitForNamespaceDeletion()
-			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
@@ -611,7 +603,7 @@ var _ = Describe("falcon", Ordered, func() {
 		})
 		manifest := "./config/samples/falcon_v1alpha1_falconcontainer.yaml"
 		It("should deploy successfully", func() {
-			addFalconSecretToManifest(manifest)
+			addFalconSecretToManifest(manifest, sidecarConfig.namespace)
 			sidecarConfig.manageCrdInstance(crApply, manifest)
 			sidecarConfig.validateRunningStatus(shouldBeRunning)
 			sidecarConfig.validateCrStatus()
@@ -621,9 +613,7 @@ var _ = Describe("falcon", Ordered, func() {
 		It("should cleanup successfully", func() {
 			sidecarConfig.manageCrdInstance(crDelete, manifest)
 			sidecarConfig.validateRunningStatus(shouldBeTerminated)
-			secretConfig.deleteNamespace()
 			sidecarConfig.waitForNamespaceDeletion()
-			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
@@ -635,7 +625,7 @@ var _ = Describe("falcon", Ordered, func() {
 		})
 		manifest := "./config/samples/falcon_v1alpha1_falconcontainer-with-falcon-secret.yaml"
 		It("should deploy successfully", func() {
-			addFalconSecretToManifest(manifest)
+			addFalconSecretToManifest(manifest, sidecarConfig.namespace)
 			sidecarConfig.manageCrdInstance(crApply, manifest)
 			sidecarConfig.validateRunningStatus(shouldBeRunning)
 			sidecarConfig.validateCrStatus()
@@ -644,9 +634,7 @@ var _ = Describe("falcon", Ordered, func() {
 		It("should cleanup successfully", func() {
 			sidecarConfig.manageCrdInstance(crDelete, manifest)
 			sidecarConfig.validateRunningStatus(shouldBeTerminated)
-			secretConfig.deleteNamespace()
 			sidecarConfig.waitForNamespaceDeletion()
-			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
@@ -658,7 +646,7 @@ var _ = Describe("falcon", Ordered, func() {
 		})
 		manifest := "./config/samples/falcon_v1alpha1_falconcontainer-with-aitap.yaml"
 		It("should deploy successfully", func() {
-			addFalconSecretToManifest(manifest)
+			addFalconSecretToManifest(manifest, sidecarConfig.namespace)
 			createAITapSecret(manifest)
 			updateManifestWithAITapBaseURL(manifest)
 			sidecarConfig.manageCrdInstance(crApply, manifest)
@@ -671,9 +659,7 @@ var _ = Describe("falcon", Ordered, func() {
 			sidecarConfig.manageCrdInstance(crDelete, manifest)
 			sidecarConfig.validateRunningStatus(shouldBeTerminated)
 			deleteAITapSecret()
-			secretConfig.deleteNamespace()
 			sidecarConfig.waitForNamespaceDeletion()
-			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
@@ -754,11 +740,9 @@ var _ = Describe("falcon", Ordered, func() {
 			kacConfig.validateRunningStatus(shouldBeTerminated)
 			nodeConfig.validateRunningStatus(shouldBeTerminated)
 			iarConfig.validateRunningStatus(shouldBeTerminated)
-			secretConfig.deleteNamespace()
 			nodeConfig.waitForNamespaceDeletion()
 			kacConfig.waitForNamespaceDeletion()
 			iarConfig.waitForNamespaceDeletion()
-			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
@@ -833,9 +817,7 @@ var _ = Describe("falcon", Ordered, func() {
 			fcgConfig.validateRunningStatus(shouldBeTerminated)
 			fcgNodeConfig.validateRunningStatus(shouldBeTerminated)
 			fcgIarConfig.validateRunningStatus(shouldBeTerminated)
-			secretConfig.deleteNamespace()
 			fcgConfig.waitForNamespaceDeletion()
-			secretConfig.waitForNamespaceDeletion()
 		})
 	})
 
@@ -1515,13 +1497,13 @@ var _ = Describe("falcon", Ordered, func() {
 			if clientID == "" || clientSecret == "" {
 				Skip("FALCON_CLIENT_ID and FALCON_CLIENT_SECRET are required")
 			}
-			_, err := ensureFalconSecret()
+			_, err := ensureFalconSecret(kacConfig.namespace)
 			Expect(err).NotTo(HaveOccurred())
 
 			admission := newAdmission()
 			admission.Spec.Falcon.CID = nil
 			admission.Spec.FalconAPI = &falconv1alpha1.FalconAPI{CloudRegion: "autodiscover"}
-			admission.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: falconSecretNamespace, SecretName: falconSecretName}
+			admission.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: kacConfig.namespace, SecretName: falconSecretName}
 			Expect(applyManifest(admission, kacConfig.namespace)).To(Succeed())
 			kacConfig.validateWorkloadImage(And(ContainSubstring("crowdstrike.com/"), Not(Equal(bundledImage))))
 		})
@@ -1642,13 +1624,13 @@ var _ = Describe("falcon", Ordered, func() {
 			if clientID == "" || clientSecret == "" {
 				Skip("FALCON_CLIENT_ID and FALCON_CLIENT_SECRET are required")
 			}
-			_, err := ensureFalconSecret()
+			_, err := ensureFalconSecret(sidecarConfig.namespace)
 			Expect(err).NotTo(HaveOccurred())
 
 			container := newContainer()
 			container.Spec.Falcon.CID = nil
 			container.Spec.FalconAPI = &falconv1alpha1.FalconAPI{CloudRegion: "autodiscover"}
-			container.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: falconSecretNamespace, SecretName: falconSecretName}
+			container.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: sidecarConfig.namespace, SecretName: falconSecretName}
 			Expect(applyManifest(container, sidecarConfig.namespace)).To(Succeed())
 			sidecarConfig.validateWorkloadImage(And(ContainSubstring("crowdstrike.com/"), Not(Equal(bundledImage))))
 		})
@@ -1728,14 +1710,14 @@ var _ = Describe("falcon", Ordered, func() {
 			if clientID == "" || clientSecret == "" {
 				Skip("FALCON_CLIENT_ID and FALCON_CLIENT_SECRET are required")
 			}
-			_, err := ensureFalconSecret()
+			_, err := ensureFalconSecret(nodeConfig.namespace)
 			Expect(err).NotTo(HaveOccurred())
 
 			// The real sensor image is pulled, so node cleanup can run and remove the sensor from the node
 			nodeSensor := newNodeSensor()
 			nodeSensor.Spec.Falcon.CID = nil
 			nodeSensor.Spec.FalconAPI = &falconv1alpha1.FalconAPI{CloudRegion: "autodiscover"}
-			nodeSensor.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: falconSecretNamespace, SecretName: falconSecretName}
+			nodeSensor.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: nodeConfig.namespace, SecretName: falconSecretName}
 			enableCleanup := false
 			nodeSensor.Spec.Node.NodeCleanup = &enableCleanup
 			Expect(applyManifest(nodeSensor, nodeConfig.namespace)).To(Succeed())

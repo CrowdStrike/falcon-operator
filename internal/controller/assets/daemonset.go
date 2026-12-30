@@ -231,6 +231,45 @@ func DaemonsetConfigMapName(node *falconv1alpha1.FalconNodeSensor) string {
 	return node.Name + "-config"
 }
 
+// sensorEnvFrom returns the envFrom sources of the sensor container.
+//
+//   - falconSecret on GKE Autopilot: the ConfigMap and the user's Secret, loaded whole. The WorkloadAllowlist matches
+//     the secretRef name, so it is the user's Secret, whose keys are the sensor environment variables.
+//   - falconSecret elsewhere: the ConfigMap only; the provisioning token is read from the user's Secret by
+//     sensorFalconSecretEnv.
+//   - inline values: the ConfigMap and the operator-owned Secret holding the keys split from it, except on GKE
+//     Autopilot, where an operator-owned Secret is not allowlisted.
+func sensorEnvFrom(node *falconv1alpha1.FalconNodeSensor) []corev1.EnvFromSource {
+	configMap := corev1.EnvFromSource{
+		ConfigMapRef: &corev1.ConfigMapEnvSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: DaemonsetConfigMapName(node)},
+		},
+	}
+	autopilot := node.Spec.Node.GKE.Enabled != nil && *node.Spec.Node.GKE.Enabled
+	switch {
+	case node.Spec.FalconSecret.Enabled && autopilot:
+		return []corev1.EnvFromSource{configMap, {
+			SecretRef: &corev1.SecretEnvSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: node.Spec.FalconSecret.SecretName},
+			},
+		}}
+	case node.Spec.FalconSecret.Enabled, autopilot:
+		return []corev1.EnvFromSource{configMap}
+	}
+	return []corev1.EnvFromSource{configMap, common.SensitiveEnvFrom(DaemonsetConfigMapName(node))}
+}
+
+// sensorFalconSecretEnv returns the sensor container env that reads the provisioning token from the user's falconSecret
+// Secret. Autopilot loads that Secret whole instead, so it has none.
+func sensorFalconSecretEnv(node *falconv1alpha1.FalconNodeSensor) []corev1.EnvVar {
+	autopilot := node.Spec.Node.GKE.Enabled != nil && *node.Spec.Node.GKE.Enabled
+	if !node.Spec.FalconSecret.Enabled || autopilot {
+		return nil
+	}
+	return []corev1.EnvVar{common.FalconSecretEnv(common.ProvisioningTokenEnvName, node.Spec.FalconSecret.SecretName,
+		common.FalconSecretProvisioningTokenKey, true)}
+}
+
 func Daemonset(dsName, image, serviceAccount string, node *falconv1alpha1.FalconNodeSensor) *appsv1.DaemonSet {
 	dsType := "daemonset"
 	privileged := true
@@ -316,7 +355,7 @@ func Daemonset(dsName, image, serviceAccount string, node *falconv1alpha1.Falcon
 							Name:            "falcon-node-sensor",
 							Image:           image,
 							ImagePullPolicy: node.Spec.Node.ImagePullPolicy,
-							Env: []corev1.EnvVar{
+							Env: append([]corev1.EnvVar{
 								{
 									Name: "POD_NODE_NAME",
 									ValueFrom: &corev1.EnvVarSource{
@@ -326,18 +365,8 @@ func Daemonset(dsName, image, serviceAccount string, node *falconv1alpha1.Falcon
 										},
 									},
 								},
-							},
-							EnvFrom: []corev1.EnvFromSource{
-								{
-									ConfigMapRef: &corev1.ConfigMapEnvSource{
-										LocalObjectReference: corev1.LocalObjectReference{
-											Name: DaemonsetConfigMapName(node),
-										},
-									},
-								},
-								// Sensitive values live in a Secret rather than the ConfigMap.
-								common.SensitiveEnvFrom(DaemonsetConfigMapName(node)),
-							},
+							}, sensorFalconSecretEnv(node)...),
+							EnvFrom: sensorEnvFrom(node),
 							VolumeMounts: []corev1.VolumeMount{
 								{
 									Name:      "falconstore",

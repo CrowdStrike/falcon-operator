@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -243,4 +244,121 @@ func TestReconcile_KeepsTokenInConfigMapWhenSecretWriteFails(t *testing.T) {
 
 	assert.Equal(t, testProvisionToken, getInjectorConfigMap(t, r).Data[provisionTokenKey],
 		"the ConfigMap lost the token before the Secret holding it was written")
+}
+
+const injectorUserSecret = "user-creds"
+
+func useFalconSecret(t *testing.T, r *FalconContainerReconciler, fc *falconv1alpha1.FalconContainer, namespace string, secret *corev1.Secret) {
+	t.Helper()
+	ctx := context.Background()
+	if secret != nil {
+		require.NoError(t, r.Client.Create(ctx, secret))
+	}
+	current := &falconv1alpha1.FalconContainer{}
+	require.NoError(t, r.Get(ctx, client.ObjectKeyFromObject(fc), current))
+	current.Spec.Falcon.PToken = ""
+	current.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: namespace, SecretName: injectorUserSecret}
+	require.NoError(t, r.Client.Update(ctx, current))
+}
+
+func injectorUserSecretObj(data map[string]string) *corev1.Secret {
+	s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: injectorUserSecret, Namespace: testInstallNamespace}, Data: map[string][]byte{"falcon-cid": []byte("1234567890ABCDEF1234567890ABCDEF-12")}}
+	for k, v := range data {
+		s.Data[k] = []byte(v)
+	}
+	return s
+}
+
+// Catches: copying the user's token into the ConfigMap or an operator-owned Secret, and a Deployment that does not
+// read it from the user's Secret.
+func TestReconcile_FalconSecretPodReadsUserSecretDirectly(t *testing.T) {
+	r, fc := newInjectorTest(t)
+	useFalconSecret(t, r, fc, testInstallNamespace, injectorUserSecretObj(map[string]string{"falcon-provisioning-token": "user-token-1"}))
+
+	reconcileInjector(t, r, fc)
+
+	c := getInjectorDeployment(t, r).Spec.Template.Spec.Containers[0]
+	var found bool
+	for _, e := range c.Env {
+		if e.Name == provisionTokenKey {
+			found = true
+			require.NotNil(t, e.ValueFrom)
+			assert.Equal(t, injectorUserSecret, e.ValueFrom.SecretKeyRef.Name)
+			assert.Equal(t, "falcon-provisioning-token", e.ValueFrom.SecretKeyRef.Key)
+			assert.True(t, *e.ValueFrom.SecretKeyRef.Optional)
+		}
+	}
+	assert.True(t, found, "env = %+v", c.Env)
+	assert.False(t, loadsSecret(c.EnvFrom, injectorSecretName), "the operator-owned Secret is not loaded")
+	assert.NotContains(t, getInjectorConfigMap(t, r).Data, provisionTokenKey)
+	err := r.Get(context.Background(), types.NamespacedName{Name: injectorSecretName, Namespace: testInstallNamespace}, &corev1.Secret{})
+	assert.Error(t, err, "no operator-owned Secret is created")
+}
+
+// Catches: the annotation not following the user's Secret, or following anything but its resourceVersion.
+func TestReconcile_FalconSecretRotationRollsPods(t *testing.T) {
+	r, fc := newInjectorTest(t)
+	secret := injectorUserSecretObj(map[string]string{"falcon-provisioning-token": "user-token-1"})
+	useFalconSecret(t, r, fc, testInstallNamespace, secret)
+	reconcileInjector(t, r, fc)
+	first := getInjectorDeployment(t, r).Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation]
+	require.NotEmpty(t, first)
+
+	reconcileInjector(t, r, fc)
+	assert.Equal(t, first, getInjectorDeployment(t, r).Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation], "a quiet reconcile must not roll the pods")
+
+	current := &corev1.Secret{}
+	require.NoError(t, r.Get(context.Background(), client.ObjectKeyFromObject(secret), current))
+	current.Data["falcon-provisioning-token"] = []byte("user-token-2")
+	require.NoError(t, r.Client.Update(context.Background(), current))
+	require.NoError(t, r.Get(context.Background(), client.ObjectKeyFromObject(secret), current))
+
+	reconcileInjector(t, r, fc)
+	assert.Equal(t, current.ResourceVersion, getInjectorDeployment(t, r).Spec.Template.Annotations[k8sutils.SensitiveVersionAnnotation])
+}
+
+func TestReconcile_FalconSecretInAnotherNamespaceBlocksDeployment(t *testing.T) {
+	r, fc := newInjectorTest(t)
+	useFalconSecret(t, r, fc, "falcon-secrets", nil)
+
+	reconcileInjector(t, r, fc)
+
+	err := r.Get(context.Background(), types.NamespacedName{Name: injectorName, Namespace: testInstallNamespace}, &appsv1.Deployment{})
+	assert.Error(t, err, "no Deployment")
+	current := &falconv1alpha1.FalconContainer{}
+	require.NoError(t, r.Get(context.Background(), client.ObjectKeyFromObject(fc), current))
+	cond := meta.FindStatusCondition(current.Status.Conditions, falconv1alpha1.ConditionFailed)
+	require.NotNil(t, cond)
+	assert.Equal(t, falconv1alpha1.ReasonFalconSecretNamespace, cond.Reason)
+}
+
+func TestReconcile_MissingFalconSecretBlocksDeployment(t *testing.T) {
+	r, fc := newInjectorTest(t)
+	useFalconSecret(t, r, fc, testInstallNamespace, nil)
+
+	reconcileInjector(t, r, fc)
+
+	err := r.Get(context.Background(), types.NamespacedName{Name: injectorName, Namespace: testInstallNamespace}, &appsv1.Deployment{})
+	assert.Error(t, err)
+	current := &falconv1alpha1.FalconContainer{}
+	require.NoError(t, r.Get(context.Background(), client.ObjectKeyFromObject(fc), current))
+	cond := meta.FindStatusCondition(current.Status.Conditions, falconv1alpha1.ConditionFailed)
+	require.NotNil(t, cond)
+	assert.Equal(t, falconv1alpha1.ReasonFalconSecretNotFound, cond.Reason)
+}
+
+// Catches: leaving the earlier operator-owned Secret and its envFrom behind.
+func TestReconcile_FalconSecretUpgradeRemovesOwnedSecretAndEnvFrom(t *testing.T) {
+	r, fc := newInjectorTest(t)
+	reconcileInjector(t, r, fc) // inline token: owned Secret + envFrom
+	require.NotNil(t, getInjectorSecret(t, r))
+
+	useFalconSecret(t, r, fc, testInstallNamespace, injectorUserSecretObj(map[string]string{"falcon-provisioning-token": "user-token-1"}))
+	reconcileInjector(t, r, fc)
+
+	err := r.Get(context.Background(), types.NamespacedName{Name: injectorSecretName, Namespace: testInstallNamespace}, &corev1.Secret{})
+	assert.Error(t, err, "the CR's own Secret is deleted")
+	c := getInjectorDeployment(t, r).Spec.Template.Spec.Containers[0]
+	assert.False(t, loadsSecret(c.EnvFrom, injectorSecretName))
+	assert.NotNil(t, c.Env)
 }

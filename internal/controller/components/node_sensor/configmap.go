@@ -102,6 +102,11 @@ func (n *NodeSensor) reconcileSensitiveSecret(ctx context.Context) error {
 // configChecksum hashes the ConfigMap data and the sensitive Secret's resourceVersion, never the sensitive data itself.
 func (n *NodeSensor) configChecksum() string {
 	cm := n.configMap()
-	cm.Data[pkgcommon.SensitiveSecretName(cm.Name)+"/resourceVersion"] = n.sensitiveVersion
+	if n.cfg.UsesFalconSecret() {
+		// The pods read the user's Secret, so its version is what rolls them.
+		cm.Data[n.cfg.FalconSecret.SecretName+"/resourceVersion"] = n.cfg.FalconSecretVersion
+	} else {
+		cm.Data[pkgcommon.SensitiveSecretName(cm.Name)+"/resourceVersion"] = n.sensitiveVersion
+	}
 	return pkgcommon.ConfigMapChecksum(cm)
 }

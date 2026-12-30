@@ -144,3 +144,156 @@ func TestReconcile_KeepsProvisioningTokenInConfigMapWhenSecretWriteFails(t *test
 		t.Errorf("ConfigMap FALCONCTL_OPT_PROVISIONING_TOKEN = %q, want it kept until the Secret holding it is written", got)
 	}
 }
+
+const userSecretName = "user-creds"
+
+func withFalconSecret(n *NodeSensor, name string) {
+	n.cfg.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: testNamespace, SecretName: name}
+	n.cfg.FalconSecretVersion = "77"
+	// The controller holds the token in memory only; it must not reach any object.
+	n.cfg.Falcon.PToken = testProvisioningToken
+}
+
+func sensorEnvVar(c corev1.Container, name string) *corev1.EnvVar {
+	for i := range c.Env {
+		if c.Env[i].Name == name {
+			return &c.Env[i]
+		}
+	}
+	return nil
+}
+
+// Catches: the provisioning token being copied into an operator-owned Secret or the ConfigMap, or the sensor not
+// reading it from the user's Secret.
+func TestReconcile_FalconSecretSensorReadsUserSecretDirectly(t *testing.T) {
+	ctx := context.Background()
+	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
+	withFalconSecret(n, userSecretName)
+
+	if _, err := n.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+
+	c := getSensorDaemonSet(t, r).Spec.Template.Spec.Containers[0]
+	tok := sensorEnvVar(c, "FALCONCTL_OPT_PROVISIONING_TOKEN")
+	if tok == nil || tok.ValueFrom == nil || tok.ValueFrom.SecretKeyRef == nil {
+		t.Fatalf("env = %+v, want a secretKeyRef for the provisioning token", c.Env)
+	}
+	ref := tok.ValueFrom.SecretKeyRef
+	if ref.Name != userSecretName || ref.Key != "falcon-provisioning-token" || ref.Optional == nil || !*ref.Optional {
+		t.Errorf("secretKeyRef = %+v, want optional falcon-provisioning-token of %s", ref, userSecretName)
+	}
+	for _, e := range c.EnvFrom {
+		if e.SecretRef != nil {
+			t.Errorf("envFrom = %+v, want the ConfigMap only", c.EnvFrom)
+		}
+	}
+	ownedName := pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardNodeSensorConfigMapName)
+	if err := r.Get(ctx, types.NamespacedName{Name: ownedName, Namespace: testNamespace}, &corev1.Secret{}); err == nil {
+		t.Errorf("operator-owned Secret %s exists", ownedName)
+	}
+	cm := &corev1.ConfigMap{}
+	if err := r.Get(ctx, types.NamespacedName{Name: pkgcommon.ClusterGuardNodeSensorConfigMapName, Namespace: testNamespace}, cm); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range cm.Data {
+		if strings.Contains(v, testProvisioningToken) {
+			t.Errorf("ConfigMap key %s holds the token", k)
+		}
+	}
+}
+
+// Catches: the checksum not following the user's Secret, so a rotation does not roll the pods, or it changing without one.
+func TestReconcile_FalconSecretRotationChangesChecksum(t *testing.T) {
+	ctx := context.Background()
+	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
+	withFalconSecret(n, userSecretName)
+	if _, err := n.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := getSensorDaemonSet(t, r).Spec.Template.Annotations["checksum/config"]
+
+	if _, err := n.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := getSensorDaemonSet(t, r).Spec.Template.Annotations["checksum/config"]; got != before {
+		t.Errorf("checksum changed on a quiet reconcile: %q -> %q", before, got)
+	}
+
+	n.cfg.FalconSecretVersion = "78"
+	if _, err := n.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := getSensorDaemonSet(t, r).Spec.Template.Annotations["checksum/config"]; got == before {
+		t.Errorf("checksum unchanged (%q) after the user Secret's version changed", got)
+	}
+}
+
+// Catches: leaving the earlier operator-owned Secret and its envFrom behind.
+func TestReconcile_FalconSecretUpgradeRemovesOwnedSecret(t *testing.T) {
+	ctx := context.Background()
+	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
+	n.cfg.Falcon.PToken = testProvisioningToken
+	if _, err := n.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ownedName := pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardNodeSensorConfigMapName)
+	if err := r.Get(ctx, types.NamespacedName{Name: ownedName, Namespace: testNamespace}, &corev1.Secret{}); err != nil {
+		t.Fatalf("expected the inline path to create %s: %v", ownedName, err)
+	}
+
+	withFalconSecret(n, userSecretName)
+	if _, err := n.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.Get(ctx, types.NamespacedName{Name: ownedName, Namespace: testNamespace}, &corev1.Secret{}); err == nil {
+		t.Error("the CR's own Secret survived the move to the user's Secret")
+	}
+	c := getSensorDaemonSet(t, r).Spec.Template.Spec.Containers[0]
+	if loadsSecret(c.EnvFrom, ownedName) {
+		t.Errorf("envFrom = %+v still loads the owned Secret", c.EnvFrom)
+	}
+	if sensorEnvVar(c, "FALCONCTL_OPT_PROVISIONING_TOKEN") == nil {
+		t.Error("the token env was not added to the existing DaemonSet")
+	}
+}
+
+// Catches: the Autopilot secretRef pointing at the operator-owned Secret.
+func TestReconcile_AutopilotLoadsUserSecretAndConfigMapOnly(t *testing.T) {
+	ctx := context.Background()
+	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{GKE: falconv1alpha1.FalconClusterGuardAutoPilot{Enabled: boolPtr(true)}})
+	withFalconSecret(n, "falcon-clusterguard-secret")
+
+	if _, err := n.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+
+	c := getSensorDaemonSet(t, r).Spec.Template.Spec.Containers[0]
+	if len(c.EnvFrom) != 2 {
+		t.Fatalf("envFrom = %+v, want exactly the ConfigMap and the user's Secret", c.EnvFrom)
+	}
+	if c.EnvFrom[0].ConfigMapRef == nil || c.EnvFrom[0].ConfigMapRef.Name != "falcon-sensor-config" {
+		t.Errorf("envFrom[0] = %+v, want configMapRef falcon-sensor-config", c.EnvFrom[0])
+	}
+	if c.EnvFrom[1].SecretRef == nil || c.EnvFrom[1].SecretRef.Name != "falcon-clusterguard-secret" || c.EnvFrom[1].SecretRef.Optional != nil {
+		t.Errorf("envFrom[1] = %+v, want a required secretRef falcon-clusterguard-secret", c.EnvFrom[1])
+	}
+	if sensorEnvVar(c, "FALCONCTL_OPT_PROVISIONING_TOKEN") != nil {
+		t.Error("Autopilot must not get per-key secretKeyRef env")
+	}
+}
+
+func TestReconcile_AutopilotWithoutFalconSecretLoadsConfigMapOnly(t *testing.T) {
+	ctx := context.Background()
+	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{GKE: falconv1alpha1.FalconClusterGuardAutoPilot{Enabled: boolPtr(true)}})
+
+	if _, err := n.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+
+	c := getSensorDaemonSet(t, r).Spec.Template.Spec.Containers[0]
+	if len(c.EnvFrom) != 1 || c.EnvFrom[0].ConfigMapRef == nil {
+		t.Errorf("envFrom = %+v, want the ConfigMap only: an operator-owned Secret is not allowlisted", c.EnvFrom)
+	}
+}

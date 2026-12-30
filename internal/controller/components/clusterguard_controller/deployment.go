@@ -249,7 +249,7 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 								},
 							},
 							Resources: resourcesAC,
-							Env:       pkgcommon.OperatorMetaEnvVars(),
+							Env:       append(pkgcommon.OperatorMetaEnvVars(), a.falconSecretEnv()...),
 							EnvFrom:   a.controllerEnvFrom(),
 							VolumeMounts: []corev1.VolumeMount{
 								{Name: "crowdstrike-falcon-vol0", MountPath: "/tmp"},
@@ -306,7 +306,7 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 									Protocol:      corev1.ProtocolTCP,
 								},
 							},
-							Env:     a.falconClientEnv(),
+							Env:     append(a.falconClientEnv(), a.falconSecretEnv()...),
 							EnvFrom: a.controllerEnvFrom(),
 							VolumeMounts: []corev1.VolumeMount{
 								{Name: "crowdstrike-falcon-vol0", MountPath: "/tmp"},
@@ -387,7 +387,7 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 										FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "spec.nodeName"},
 									},
 								},
-							}, pkgcommon.OperatorMetaEnvVars()...),
+							}, append(pkgcommon.OperatorMetaEnvVars(), a.falconSecretEnv()...)...),
 							EnvFrom: a.controllerEnvFrom(),
 							VolumeMounts: []corev1.VolumeMount{
 								{Name: "crowdstrike-falcon-vol0", MountPath: "/tmp"},
@@ -433,16 +433,28 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 }
 
 // controllerEnvFrom returns the envFrom sources every container uses to load the controller configuration: the
-// ConfigMap and the Secret holding its sensitive keys.
+// ConfigMap, and the Secret holding its sensitive keys unless the user's falconSecret supplies them.
 func (a *ClusterGuardController) controllerEnvFrom() []corev1.EnvFromSource {
-	return []corev1.EnvFromSource{
+	from := []corev1.EnvFromSource{
 		{
 			ConfigMapRef: &corev1.ConfigMapEnvSource{
 				LocalObjectReference: corev1.LocalObjectReference{Name: pkgcommon.ClusterGuardControllerConfigMapName},
 			},
 		},
-		pkgcommon.SensitiveEnvFrom(pkgcommon.ClusterGuardControllerConfigMapName),
 	}
+	if !a.cfg.UsesFalconSecret() {
+		from = append(from, pkgcommon.SensitiveEnvFrom(pkgcommon.ClusterGuardControllerConfigMapName))
+	}
+	return from
+}
+
+// falconSecretEnv returns the env that reads the provisioning token from the user's falconSecret Secret.
+func (a *ClusterGuardController) falconSecretEnv() []corev1.EnvVar {
+	if !a.cfg.UsesFalconSecret() {
+		return nil
+	}
+	return []corev1.EnvVar{pkgcommon.FalconSecretEnv(pkgcommon.ProvisioningTokenEnvName, a.cfg.FalconSecret.SecretName,
+		pkgcommon.FalconSecretProvisioningTokenKey, true)}
 }
 
 // apiCAVolumeSource returns the source of the falcon-api-ca volume. In cert-manager mode the CA Secret holds the CA

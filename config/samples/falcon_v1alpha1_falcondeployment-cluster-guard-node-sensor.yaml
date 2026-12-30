@@ -13,7 +13,8 @@ metadata:
 spec:
   falconSecret:
     enabled: true
-    namespace: PLEASE_FILL_IN
+    # Each component reads this secret from its own install namespace; create one in each namespace you deploy to.
+    namespace: falcon-system
     secretName: PLEASE_FILL_IN
   falcon_api:
     cloud_region: autodiscover

@@ -65,9 +65,6 @@ var (
 		metadataName:  "falcon-container-sensor",
 		componentName: "container_sensor",
 	}
-	secretConfig = crConfig{
-		namespace: falconSecretNamespace,
-	}
 	falconDeploymentConfig = crConfig{
 		kind:         "FalconDeployment",
 		namespace:    namespace,
