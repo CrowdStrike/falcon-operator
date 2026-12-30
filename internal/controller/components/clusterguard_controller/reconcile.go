@@ -64,7 +64,13 @@ func (a *ClusterGuardController) Reconcile(ctx context.Context) (ctrl.Result, er
 	// The Secret must exist before the ConfigMap loses the sensitive keys, so a pod started from the old template
 	// still finds the credentials in one of them. A change to either rolls the pods through the Deployment's config
 	// checksum.
-	if err := a.reconcileSensitiveSecret(ctx); err != nil {
+	if a.cfg.UsesFalconSecret() {
+		// The user's Secret replaces the operator-owned one an earlier version created.
+		if err := k8sutils.DeleteControlledSecret(ctx, a.r, a.r.GetK8sReader(), a.cfg.Owner,
+			pkgcommon.ClusterGuardControllerConfigMapName, a.cfg.InstallNamespace); err != nil {
+			return ctrl.Result{}, err
+		}
+	} else if err := a.reconcileSensitiveSecret(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := a.reconcileConfigMap(ctx); err != nil {

@@ -38,6 +38,15 @@ const (
 	ReasonDiscovered              string = "Discovered"
 	ReasonConflict                string = "Conflict"
 	ReasonCertManagerNotInstalled string = "CertManagerNotInstalled"
+
+	// Reasons for a falconSecret that the workload cannot read.
+
+	// ReasonFalconSecretNamespace means falconSecret.namespace is not the namespace the workload is installed in.
+	ReasonFalconSecretNamespace string = "FalconSecretNamespace"
+	// ReasonFalconSecretNotFound means the falconSecret Secret does not exist.
+	ReasonFalconSecretNotFound string = "FalconSecretNotFound"
+	// ReasonFalconSecretInvalid means the falconSecret Secret lacks a key, or is named in a way, the workload needs.
+	ReasonFalconSecretInvalid string = "FalconSecretInvalid"
 )
 
 // FalconCRStatus defines the observed state common to all Falcon custom resources.

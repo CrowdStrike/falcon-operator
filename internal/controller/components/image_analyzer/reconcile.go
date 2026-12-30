@@ -48,9 +48,18 @@ func (ia *ImageAnalyzer) Reconcile(ctx context.Context) (ctrl.Result, error) {
 	}
 	// The Secret must exist before the ConfigMap loses the sensitive keys, so a pod started from the old template
 	// still finds the credentials in one of them.
-	sensitiveVersion, err := ia.reconcileSensitiveSecret(ctx)
-	if err != nil {
-		return ctrl.Result{}, err
+	sensitiveVersion := ia.cfg.FalconSecretVersion
+	if ia.cfg.UsesFalconSecret() {
+		// The user's Secret replaces the operator-owned one an earlier version created.
+		if err := k8sutils.DeleteControlledSecret(ctx, ia.r, ia.r.GetK8sReader(), ia.cfg.Owner,
+			pkgcommon.FCGImageAnalyzerConfigMapName, ia.cfg.InstallNamespace); err != nil {
+			return ctrl.Result{}, err
+		}
+	} else {
+		var err error
+		if sensitiveVersion, err = ia.reconcileSensitiveSecret(ctx); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	configUpdated, err := ia.reconcileConfigMap(ctx)
 	if err != nil {

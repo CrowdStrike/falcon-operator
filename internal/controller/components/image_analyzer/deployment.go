@@ -27,6 +27,7 @@ func (ia *ImageAnalyzer) deployment() (*appsv1.Deployment, error) {
 		pkgcommon.FCGImageAnalyzerConfigMapName,
 		pkgcommon.FCGImageAnalyzerTLSSecretName,
 		ia.cfg.ImageAnalyzerSpec,
+		ia.cfg.FalconSecret,
 	)
 	if err != nil {
 		return nil, err

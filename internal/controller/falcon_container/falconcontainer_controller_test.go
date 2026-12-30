@@ -189,10 +189,12 @@ var _ = Describe("FalconContainer controller", func() {
 
 				reconcileContainer(4)
 
-				By("Checking the Secret values were injected, so the warning had the chance to fire on them")
-				sensitive := &corev1.Secret{}
-				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: injectorConfigMapName + "-secret", Namespace: testNamespace.Name}, sensitive)).To(Succeed())
-				Expect(string(sensitive.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"])).To(Equal(provisioningToken))
+				By("Checking the pod reads the user's Secret, and nothing is copied into an operator-owned Secret")
+				err := k8sClient.Get(ctx, types.NamespacedName{Name: injectorConfigMapName + "-secret", Namespace: testNamespace.Name}, &corev1.Secret{})
+				Expect(errors.IsNotFound(err)).To(BeTrue(), "no operator-owned Secret: %v", err)
+				dep := &appsv1.Deployment{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: injectorName, Namespace: testNamespace.Name}, dep)).To(Succeed())
+				Expect(dep.Spec.Template.Spec.Containers[0].Env).To(ContainElement(HaveField("ValueFrom.SecretKeyRef.Name", secretName)))
 				Expect(recorder.Events).To(BeEmpty())
 			})
 
@@ -345,17 +347,8 @@ var _ = Describe("FalconContainer controller", func() {
 			clientSecret := "test-client-secret"
 			provisioningToken := "1a2b3c4d"
 			secretName := "falcon-secret"
-			testSecretNamespace := "falcon-secret"
-
-			falconSecretNamespace := corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      testSecretNamespace,
-					Namespace: testSecretNamespace,
-				},
-			}
-
-			err := k8sClient.Create(ctx, &falconSecretNamespace)
-			Expect(err).To(Not(HaveOccurred()))
+			// The pods read the Secret, so it lives in the namespace the injector is installed in.
+			testSecretNamespace := containerNamespacedName.Namespace
 
 			testSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
@@ -370,7 +363,7 @@ var _ = Describe("FalconContainer controller", func() {
 					"falcon-provisioning-token": provisioningToken,
 				},
 			}
-			err = k8sClient.Create(ctx, testSecret)
+			err := k8sClient.Create(ctx, testSecret)
 			Expect(err).To(Not(HaveOccurred()))
 
 			By("Creating the FalconContainer CR with FalconSecret configured")
@@ -457,13 +450,21 @@ var _ = Describe("FalconContainer controller", func() {
 				Expect(containerConfigMap.Data["FALCONCTL_OPT_CID"]).To(Equal(falconCID))
 				Expect(containerConfigMap.Data).NotTo(HaveKey("FALCONCTL_OPT_PROVISIONING_TOKEN"))
 
-				containerSecret := &corev1.Secret{}
-				err = k8sClient.Get(ctx, types.NamespacedName{Name: injectorConfigMapName + "-secret", Namespace: containerNamespacedName.Namespace}, containerSecret)
-				if err != nil {
-					return fmt.Errorf("failed to get container sensitive secret: %w", err)
+				By("Checking the pod reads the token from the user's Secret and nothing is copied")
+				ctr := containers[0]
+				var token *corev1.EnvVar
+				for i := range ctr.Env {
+					if ctr.Env[i].Name == "FALCONCTL_OPT_PROVISIONING_TOKEN" {
+						token = &ctr.Env[i]
+					}
 				}
-				Expect(containerDeployment).To(haveContainerWithSecretEnvFrom("falcon-sensor", injectorConfigMapName+"-secret"))
-				Expect(string(containerSecret.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"])).To(Equal(provisioningToken))
+				Expect(token).NotTo(BeNil())
+				Expect(token.ValueFrom.SecretKeyRef.Name).To(Equal(secretName))
+				Expect(token.ValueFrom.SecretKeyRef.Key).To(Equal("falcon-provisioning-token"))
+				Expect(containerDeployment).NotTo(haveContainerWithSecretEnvFrom("falcon-sensor", injectorConfigMapName+"-secret"))
+				err = k8sClient.Get(ctx, types.NamespacedName{Name: injectorConfigMapName + "-secret", Namespace: containerNamespacedName.Namespace}, &corev1.Secret{})
+				Expect(errors.IsNotFound(err)).To(BeTrue(), "no operator-owned Secret")
+				Expect(containerDeployment.Spec.Template.Annotations["falcon.sensitive.version"]).NotTo(BeEmpty())
 
 				return nil
 			}, 10*time.Second, time.Second).Should(Succeed())

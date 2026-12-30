@@ -49,6 +49,41 @@ func (n *NodeSensor) controllerTLSVolumes(defaultMode *int32) []corev1.Volume {
 	}
 }
 
+// autopilot reports whether the node sensor runs on GKE Autopilot.
+func (n *NodeSensor) autopilot() bool {
+	return n.cfg.NodeSensor.GKE.Enabled != nil && *n.cfg.NodeSensor.GKE.Enabled
+}
+
+// sensorEnvFrom returns the envFrom sources of the sensor container.
+//
+//   - GKE Autopilot with falconSecret: the ConfigMap and the user's Secret, loaded whole. The WorkloadAllowlist matches
+//     the secretRef name, so it is the user's Secret, whose keys are the sensor environment variables.
+//   - GKE Autopilot without falconSecret: the ConfigMap only; an operator-owned Secret is not allowlisted.
+//   - falconSecret elsewhere: the ConfigMap only; the provisioning token is read by falconSecretEnv.
+//   - otherwise: the ConfigMap and the operator-owned Secret holding the keys split from it.
+func (n *NodeSensor) sensorEnvFrom() []corev1.EnvFromSource {
+	configMap := corev1.EnvFromSource{ConfigMapRef: &corev1.ConfigMapEnvSource{
+		LocalObjectReference: corev1.LocalObjectReference{Name: pkgcommon.ClusterGuardNodeSensorConfigMapName}}}
+	switch {
+	case n.cfg.UsesFalconSecret() && n.autopilot():
+		return []corev1.EnvFromSource{configMap, {SecretRef: &corev1.SecretEnvSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: n.cfg.FalconSecret.SecretName}}}}
+	case n.cfg.UsesFalconSecret(), n.autopilot():
+		return []corev1.EnvFromSource{configMap}
+	}
+	return []corev1.EnvFromSource{configMap, pkgcommon.SensitiveEnvFrom(pkgcommon.ClusterGuardNodeSensorConfigMapName)}
+}
+
+// falconSecretEnv returns the env that reads the provisioning token from the user's Secret. Autopilot loads that Secret
+// whole instead, so it has none.
+func (n *NodeSensor) falconSecretEnv() []corev1.EnvVar {
+	if !n.cfg.UsesFalconSecret() || n.autopilot() {
+		return nil
+	}
+	return []corev1.EnvVar{pkgcommon.FalconSecretEnv(pkgcommon.ProvisioningTokenEnvName, n.cfg.FalconSecret.SecretName,
+		pkgcommon.FalconSecretProvisioningTokenKey, true)}
+}
+
 // daemonSet builds the DaemonSet for the FalconClusterGuard node sensor.
 func (n *NodeSensor) daemonSet() (*appsv1.DaemonSet, error) {
 	namespace := n.cfg.InstallNamespace
@@ -157,15 +192,12 @@ func (n *NodeSensor) daemonSet() (*appsv1.DaemonSet, error) {
 					Capabilities:             n.sensorCapabilities(false),
 				},
 				Resources: containerResources,
-				Env: append([]corev1.EnvVar{
+				Env: append(append([]corev1.EnvVar{
 					{Name: "POD_NODE_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "spec.nodeName"}}},
 					{Name: "HOST_IP", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "status.hostIP"}}},
 					{Name: "API_SERVICE_NAME", Value: apiServiceName},
-				}, pkgcommon.OperatorMetaEnvVars()...),
-				EnvFrom: []corev1.EnvFromSource{
-					{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: pkgcommon.ClusterGuardNodeSensorConfigMapName}}},
-					pkgcommon.SensitiveEnvFrom(pkgcommon.ClusterGuardNodeSensorConfigMapName),
-				},
+				}, pkgcommon.OperatorMetaEnvVars()...), n.falconSecretEnv()...),
+				EnvFrom: n.sensorEnvFrom(),
 				VolumeMounts: []corev1.VolumeMount{
 					{Name: "cs-config", MountPath: pkgcommon.FalconConfigDir},
 					{Name: "falconstore", MountPath: pkgcommon.FalconStoreFile},

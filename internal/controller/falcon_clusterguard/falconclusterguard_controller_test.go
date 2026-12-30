@@ -192,6 +192,8 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 
 		newClusterGuard := func(name string, gke *bool, pc falconv1alpha1.FalconClusterGuardPriorityClassConfig) *falconv1alpha1.FalconClusterGuard {
 			resource := validClusterGuard(name)
+			// GKE Autopilot only accepts the falconSecret names its allowlist lists.
+			resource.Spec.FalconSecret.SecretName = "falcon-clusterguard-secret"
 			resource.Spec.NodeSensor.GKE.Enabled = gke
 			resource.Spec.NodeSensor.PriorityClass = pc
 			return resource
@@ -401,6 +403,49 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 			Entry("empty namespace", "secret-empty-namespace",
 				map[string]interface{}{"enabled": true, "namespace": "", "secretName": "falcon-secret"}),
 		)
+
+		autopilotSpec := func(secretName string) map[string]interface{} {
+			return map[string]interface{}{
+				"registry":     private,
+				"nodeSensor":   map[string]interface{}{"gke": map[string]interface{}{"autopilot": true}},
+				"falconSecret": map[string]interface{}{"enabled": true, "namespace": "falcon-system", "secretName": secretName},
+			}
+		}
+
+		// The GKE Autopilot WorkloadAllowlist matches the sensor container's secretRef name.
+		It("should reject GKE Autopilot with a falconSecret name the allowlist does not list", func() {
+			err := k8sClient.Create(ctx, newClusterGuard("autopilot-bad-name", autopilotSpec("my-creds")))
+			Expect(err).To(HaveOccurred())
+			Expect(errors.IsInvalid(err)).To(BeTrue(), err.Error())
+			Expect(err.Error()).To(ContainSubstring("falcon-clusterguard-secret"))
+			Expect(err.Error()).To(ContainSubstring("falcon-node-sensor-secret"))
+		})
+
+		DescribeTable("should accept GKE Autopilot with an allowlisted falconSecret name",
+			func(name, secretName string) {
+				resource := newClusterGuard(name, autopilotSpec(secretName))
+				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+				Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+			},
+			Entry("the recommended name", "autopilot-fcg-name", "falcon-clusterguard-secret"),
+			Entry("the legacy node sensor name", "autopilot-legacy-name", "falcon-node-sensor-secret"),
+		)
+
+		It("should not restrict the falconSecret name without GKE Autopilot", func() {
+			spec := autopilotSpec("my-creds")
+			spec["nodeSensor"] = map[string]interface{}{"gke": map[string]interface{}{"autopilot": false}}
+			resource := newClusterGuard("no-autopilot-any-name", spec)
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+		})
+
+		It("should not restrict the falconSecret name when the node sensor is disabled", func() {
+			spec := autopilotSpec("my-creds")
+			spec["nodeSensor"] = map[string]interface{}{"enabled": false, "gke": map[string]interface{}{"autopilot": true}}
+			resource := newClusterGuard("autopilot-sensor-off", spec)
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+		})
 
 		It("should accept a disabled falconSecret without a name", func() {
 			resource := newClusterGuard("secret-disabled-unnamed", map[string]interface{}{"registry": private, "falconSecret": map[string]interface{}{"enabled": false}})

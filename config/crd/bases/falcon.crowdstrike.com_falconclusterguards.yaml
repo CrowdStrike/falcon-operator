@@ -2111,6 +2111,15 @@ spec:
             == 'private' && !(has(self.spec.imageAnalyzer) && has(self.spec.imageAnalyzer.enabled)
             && self.spec.imageAnalyzer.enabled)) || (has(self.spec.falconSecret) &&
             self.spec.falconSecret.enabled)
+        - message: 'falconSecret.secretName must be "falcon-clusterguard-secret" or
+            "falcon-node-sensor-secret" when nodeSensor.gke.autopilot is true: the
+            GKE Autopilot WorkloadAllowlist lists only those names'
+          rule: '!has(self.spec.falconSecret) || !self.spec.falconSecret.enabled ||
+            !has(self.spec.nodeSensor) || !has(self.spec.nodeSensor.gke) || !has(self.spec.nodeSensor.gke.autopilot)
+            || !self.spec.nodeSensor.gke.autopilot || (has(self.spec.nodeSensor.enabled)
+            && !self.spec.nodeSensor.enabled) || (has(self.spec.falconSecret.secretName)
+            && self.spec.falconSecret.secretName in [''falcon-clusterguard-secret'',
+            ''falcon-node-sensor-secret''])'
         - message: falconSecret.namespace and falconSecret.secretName are required
             when falconSecret.enabled is true
           rule: '!has(self.spec.falconSecret) || !self.spec.falconSecret.enabled ||

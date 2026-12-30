@@ -77,7 +77,12 @@ func (a *ClusterGuardController) configChecksum() string {
 	if a.cfg.ClusterName != nil {
 		data[pkgcommon.FalconAdmissionClusterNameConfigMapName+"/ClusterName"] = *a.cfg.ClusterName
 	}
-	data[pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardControllerConfigMapName)+"/resourceVersion"] = a.sensitiveVersion
+	if a.cfg.UsesFalconSecret() {
+		// The pods read the user's Secret, so its version is what rolls them.
+		data[a.cfg.FalconSecret.SecretName+"/resourceVersion"] = a.cfg.FalconSecretVersion
+	} else {
+		data[pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardControllerConfigMapName)+"/resourceVersion"] = a.sensitiveVersion
+	}
 	return pkgcommon.ConfigMapChecksum(&corev1.ConfigMap{Data: data})
 }
 

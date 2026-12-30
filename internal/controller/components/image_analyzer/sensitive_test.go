@@ -325,3 +325,117 @@ func TestReconcile_KeepsClientSecretInConfigMapWhenSecretWriteFails(t *testing.T
 		t.Errorf("ConfigMap AGENT_CLIENT_SECRET = %q, want it kept until the Secret holding it is written", got)
 	}
 }
+
+const userSecretName = "user-creds"
+
+// useFalconSecret switches the analyzer from inline credentials to the user's Secret. The controller keeps the values
+// in memory for its own API calls, so cfg.FalconAPI still carries them; none may reach an object.
+func useFalconSecret(ia *ImageAnalyzer) {
+	ia.cfg.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: testNamespace, SecretName: userSecretName}
+	ia.cfg.FalconSecretVersion = "77"
+}
+
+func iaEnv(c corev1.Container, name string) *corev1.EnvVar {
+	for i := range c.Env {
+		if c.Env[i].Name == name {
+			return &c.Env[i]
+		}
+	}
+	return nil
+}
+
+// Catches: copying the user's credentials into the ConfigMap or an operator-owned Secret, and required credentials
+// being optional.
+func TestReconcile_FalconSecretPodReadsUserSecretDirectly(t *testing.T) {
+	ctx := context.Background()
+	r, _, ia := newReconcilingIA(t)
+	useFalconSecret(ia)
+
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile() error: %v", err)
+	}
+
+	c := getDeployment(t, r).Spec.Template.Spec.Containers[0]
+	for env, key := range map[string]string{"AGENT_CLIENT_ID": "falcon-client-id", "AGENT_CLIENT_SECRET": "falcon-client-secret"} {
+		e := iaEnv(c, env)
+		if e == nil || e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil {
+			t.Fatalf("env %s = %+v, want a secretKeyRef", env, e)
+		}
+		ref := e.ValueFrom.SecretKeyRef
+		if ref.Name != userSecretName || ref.Key != key || ref.Optional == nil || *ref.Optional {
+			t.Errorf("env %s secretKeyRef = %+v, want required %s of %s", env, ref, key, userSecretName)
+		}
+	}
+	if loadsSecret(c.EnvFrom, sensitiveSecretKey.Name) {
+		t.Errorf("envFrom = %+v still loads the operator-owned Secret", c.EnvFrom)
+	}
+	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); err == nil {
+		t.Error("an operator-owned Secret was created")
+	}
+	cm := &corev1.ConfigMap{}
+	if err := r.Get(ctx, types.NamespacedName{Name: pkgcommon.FCGImageAnalyzerConfigMapName, Namespace: testNamespace}, cm); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range cm.Data {
+		if strings.Contains(v, testClientSecret) || strings.Contains(v, testClientID) {
+			t.Errorf("ConfigMap key %s holds a credential", k)
+		}
+	}
+}
+
+// Catches: the annotation not following the user's Secret, or changing without a rotation.
+func TestReconcile_FalconSecretRotationChangesAnnotation(t *testing.T) {
+	ctx := context.Background()
+	r, _, ia := newReconcilingIA(t)
+	useFalconSecret(ia)
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := getDeployment(t, r).Spec.Template.Annotations["falcon.sensitive.version"]
+	if before != "77" {
+		t.Fatalf("annotation = %q, want the user Secret's version 77", before)
+	}
+
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := getDeployment(t, r).Spec.Template.Annotations["falcon.sensitive.version"]; got != before {
+		t.Errorf("annotation changed on a quiet reconcile: %q -> %q", before, got)
+	}
+
+	ia.cfg.FalconSecretVersion = "78"
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := getDeployment(t, r).Spec.Template.Annotations["falcon.sensitive.version"]; got != "78" {
+		t.Errorf("annotation = %q after rotation, want 78", got)
+	}
+}
+
+// Catches: leaving the earlier operator-owned Secret and its envFrom behind.
+func TestReconcile_FalconSecretUpgradeRemovesOwnedSecret(t *testing.T) {
+	ctx := context.Background()
+	r, _, ia := newReconcilingIA(t)
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); err != nil {
+		t.Fatalf("expected the inline path to create the Secret: %v", err)
+	}
+
+	useFalconSecret(ia)
+	if _, err := ia.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); err == nil {
+		t.Error("the CR's own Secret survived the move to the user's Secret")
+	}
+	c := getDeployment(t, r).Spec.Template.Spec.Containers[0]
+	if loadsSecret(c.EnvFrom, sensitiveSecretKey.Name) {
+		t.Errorf("envFrom = %+v still loads the owned Secret", c.EnvFrom)
+	}
+	if iaEnv(c, "AGENT_CLIENT_ID") == nil {
+		t.Error("the credential env was not added to the existing Deployment")
+	}
+}

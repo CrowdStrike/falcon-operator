@@ -25,7 +25,7 @@ const (
 
 func newFalconSecret(data map[string]string) *corev1.Secret {
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "falcon-secret", Namespace: "falcon-secrets"},
+		ObjectMeta: metav1.ObjectMeta{Name: "falcon-secret", Namespace: cmNamespace},
 		Data:       map[string][]byte{},
 	}
 	for k, v := range data {
@@ -85,7 +85,7 @@ func TestLoadCredentials_DisabledFalconSecretIsNotRead(t *testing.T) {
 func TestLoadCredentials_MissingSecretFails(t *testing.T) {
 	r, _ := newNodeSensorOnlyReconciler(t, func(*falconv1alpha1.FalconClusterGuardSpec) {})
 	spec := &falconv1alpha1.FalconClusterGuardSpec{
-		FalconSecret: falconv1alpha1.FalconSecret{Enabled: true, Namespace: "falcon-secrets", SecretName: "absent"},
+		FalconSecret: falconv1alpha1.FalconSecret{Enabled: true, Namespace: cmNamespace, SecretName: "absent"},
 	}
 	if _, err := r.loadCredentials(context.Background(), spec); err == nil {
 		t.Error("loadCredentials() succeeded for a Secret that does not exist, want an error")
@@ -267,8 +267,9 @@ func TestReconcile_NeverWritesSecretsToTheFalconClusterGuard(t *testing.T) {
 	}
 }
 
-// The credentials leave the reconciler only through the Secrets the components own.
-func TestReconcile_ProvisioningTokenFromFalconSecretReachesNodeSensorSecret(t *testing.T) {
+// The provisioning token reaches the pods only by the node sensor reading the user's Secret; the operator copies it
+// nowhere.
+func TestReconcile_ProvisioningTokenFromFalconSecretIsNotCopied(t *testing.T) {
 	secret := fullFalconSecret()
 	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
 		s.FalconSecret = enabledFalconSecret(secret)
@@ -276,12 +277,18 @@ func TestReconcile_ProvisioningTokenFromFalconSecretReachesNodeSensorSecret(t *t
 	}, secret)
 	reconcileFCG(t, r, c)
 
-	got := &corev1.Secret{}
-	if err := c.Get(context.Background(), types.NamespacedName{Name: common.SensitiveSecretName(common.ClusterGuardNodeSensorConfigMapName), Namespace: cmNamespace}, got); err != nil {
+	err := c.Get(context.Background(), types.NamespacedName{Name: common.SensitiveSecretName(common.ClusterGuardNodeSensorConfigMapName), Namespace: cmNamespace}, &corev1.Secret{})
+	if err == nil {
+		t.Error("an operator-owned node sensor Secret was created")
+	}
+	cm := &corev1.ConfigMap{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: common.ClusterGuardNodeSensorConfigMapName, Namespace: cmNamespace}, cm); err != nil {
 		t.Fatal(err)
 	}
-	if v := string(got.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]); v != testToken {
-		t.Errorf("node sensor Secret FALCONCTL_OPT_PROVISIONING_TOKEN = %q, want %q", v, testToken)
+	for k, v := range cm.Data {
+		if strings.Contains(v, testToken) {
+			t.Errorf("ConfigMap key %s holds the provisioning token", k)
+		}
 	}
 	if sensorCID(t, c) != firstCID {
 		t.Errorf("sensor CID = %q, want the Secret's %q", sensorCID(t, c), firstCID)
