@@ -59,7 +59,7 @@ spec:
 ```
 
 > [!NOTE]
-> Setting `falcon_api.client_id`, `falcon_api.client_secret`, and `falcon.provisioning_token` directly in the resource will be deprecated in the next release. Use [`falconSecret`](#falcon-secret-settings) instead.
+> Setting `falcon_api.client_id`, `falcon_api.client_secret`, and `falcon.provisioning_token` directly in the resource will be deprecated in an upcoming release. Use [`falconSecret`](#falcon-secret-settings) instead.
 
 ### FalconNodeSensor CR Configuration with Falcon Customer ID (CID) and non-CrowdStrike Registry
 
@@ -81,8 +81,8 @@ spec:
 #### Falcon API Settings
 | Spec                     | Description                                                                                                                                                                                                                          |
 |:-------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| falcon_api.client_id     | (optional) CrowdStrike API Client ID. Will be deprecated in the next release; use [`falconSecret`](#falcon-secret-settings). |
-| falcon_api.client_secret | (optional) CrowdStrike API Client Secret. Will be deprecated in the next release; use [`falconSecret`](#falcon-secret-settings). |
+| falcon_api.client_id     | (optional) CrowdStrike API Client ID. Will be deprecated in an upcoming release; use [`falconSecret`](#falcon-secret-settings). |
+| falcon_api.client_secret | (optional) CrowdStrike API Client Secret. Will be deprecated in an upcoming release; use [`falconSecret`](#falcon-secret-settings). |
 | falcon_api.cloud_region  | (optional) CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, us-3, eu-1, us-gov-1, us-gov-2);<br> Falcon API credentials or [Falcon Secret with credentials](#falcon-secret-settings) are required if `cloud_region: autodiscover`;<br> `autodiscover` cannot be used for us-gov-1 or us-gov-2                                                                                                                                                                      |
 | falcon_api.cid           | (optional) CrowdStrike Falcon CID API override; Required for us-gov-2                                                                                                                                                                                           |
 
@@ -125,7 +125,7 @@ spec:
 | falcon.aph                | (optional)  The application proxy host to use for Falcon sensor proxy configuration.                                                                                                                                         |
 | falcon.app                | (optional)  The application proxy port to use for Falcon sensor proxy configuration.                                                                                                                                         |
 | falcon.billing            | (optional)  Utilize default or Pay-As-You-Go billing.                                                                                                                                                                        |
-| falcon.provisioning_token | (optional) Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID). Will be deprecated in the next release; use [`falconSecret`](#falcon-secret-settings). |
+| falcon.provisioning_token | (optional) Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID). Will be deprecated in an upcoming release; use [`falconSecret`](#falcon-secret-settings). |
 | falcon.tags               | (optional)  Sensor grouping tags are optional, user-defined identifiers that can used to group and filter hosts. Allowed characters: all alphanumerics, '/', '-', and '_'.                                                   |
 | falcon.trace              | (optional)  Set sensor trace level.                                                                                                                                                                                          |
 | falcon.cloud              | (optional)  CrowdStrike cloud region to specify where the CID resides (`us-1`, `us-2`, `us-3`, `eu-1`, `us-gov-1`, `us-gov-2`)<br><br>**NOTE:** This option is supported by Falcon sensor version 7.28 and above                      |

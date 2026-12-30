@@ -94,7 +94,7 @@ spec:
                   provisioning_token:
                     description: |-
                       Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-                      Will be deprecated in the next release; use falconSecret (falcon-provisioning-token) instead.
+                      Will be deprecated in an upcoming release; use falconSecret (falcon-provisioning-token) instead.
                     pattern: ^[0-9a-fA-F]{8}$
                     type: string
                   tags:
@@ -131,12 +131,12 @@ spec:
                   client_id:
                     description: |-
                       Falcon OAuth2 API Client ID
-                      Will be deprecated in the next release; use falconSecret (falcon-client-id) instead.
+                      Will be deprecated in an upcoming release; use falconSecret (falcon-client-id) instead.
                     type: string
                   client_secret:
                     description: |-
                       Falcon OAuth2 API Client Secret
-                      Will be deprecated in the next release; use falconSecret (falcon-client-secret) instead.
+                      Will be deprecated in an upcoming release; use falconSecret (falcon-client-secret) instead.
                     type: string
                   cloud_region:
                     default: autodiscover
