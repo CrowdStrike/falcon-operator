@@ -97,7 +97,7 @@ Each component chooses its image in the order described in the "Image selection 
 | Spec                    | Description                                                                                    |
 |:------------------------|:-----------------------------------------------------------------------------------------------|
 | falconSecret.enabled    | Enable reading sensitive Falcon API and Falcon sensor values from k8s secret; Default: `false` |
-| falconSecret.namespace  | Required if `enabled: true`; k8s namespace with relevant k8s secret. Pods can only read secrets in their own namespace, so each deployed component needs a secret with this name in its own install namespace; see [Where the secret lives](#where-the-secret-lives) |
+| falconSecret.namespace  | Required if `enabled: true`; k8s namespace with relevant k8s secret                            |
 | falconSecret.secretName | Required if `enabled: true`; name of k8s secret with sensitive Falcon API and sensor values    |
 
 Falcon secret settings are used to read the following sensitive Falcon API and sensor values from an existing k8s secret on your cluster.
@@ -119,25 +119,12 @@ Falcon secret settings are used to read the following sensitive Falcon API and s
 
 Example of creating k8s secret with sensitive Falcon values:
 ```bash
-kubectl create secret generic falcon-secret -n $COMPONENT_INSTALL_NAMESPACE \
+kubectl create secret generic falcon-secrets -n $FALCON_SECRET_NAMESPACE \
 --from-literal=falcon-client-id=$FALCON_CLIENT_ID \
 --from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET \
 --from-literal=falcon-cid=$FALCON_CID \
 --from-literal=falcon-provisioning-token=$FALCON_PROVISIONING_TOKEN
 ```
-
-##### Where the secret lives
-The FalconDeployment passes `falconSecret` unchanged to every resource it creates, and each of them reads the secret from its own install namespace, because pods can only read secrets in their own namespace. Create one secret of the same name in each install namespace of the components you deploy. The top-level `falconSecret.namespace` names the namespace for every component that installs there; a component installed elsewhere sets its own `falconSecret.namespace` in its section (for example `falconContainerSensor.falconSecret.namespace`), which replaces the top-level value for that component only:
-
-| Component | Install namespace |
-|:----------|:------------------|
-| `deployClusterGuard` | `falconClusterGuard.installNamespace` (`falcon-system`) |
-| `deployNodeSensor` | `falconNodeSensor.installNamespace` (`falcon-system`) |
-| `deployAdmissionController` | `falconAdmission.installNamespace` (`falcon-kac`) |
-| `deployImageAnalyzer` | `falconImageAnalyzer.installNamespace` (`falcon-iar`) |
-| `deployContainerSensor` | `falconContainerSensor.installNamespace` (`falcon-system`) |
-
-A component whose secret is missing, is in another namespace, or lacks a key it needs reports the reason in its own `Failed` condition (`FalconSecretNotFound`, `FalconSecretNamespace`, or `FalconSecretInvalid`) and is not deployed until you fix it. When you update a secret, for example to rotate the provisioning token, the components that read it restart on their own and pick up the new value.
 
 ### Example Configurations
 
@@ -448,9 +435,6 @@ FalconClusterGuard reads the API client ID and secret and the provisioning token
 
 > [!WARNING]
 > The Secret manifest contains the credentials, and the script writes it readable by your user only. Do not commit it to source control, and delete it once it is applied. The namespace must exist before you apply it, and the Secret must be applied before the migrated FalconDeployment. The script does not put the Secret in the install namespace, because the namespace of a legacy resource is deleted along with it.
-
-> [!IMPORTANT]
-> The FalconClusterGuard pods can only read secrets in their own namespace, so once the legacy resources are gone and the FalconClusterGuard `installNamespace` exists, create the same Secret there and set `falconSecret.namespace` in the migrated manifest to that `installNamespace`. Until you do, the FalconClusterGuard reports `FalconSecretNamespace` in its `Failed` condition and is not deployed. Copy the Secret after the legacy resources are deleted, since the namespace of a legacy resource is deleted along with it.
 
 When the input already enables `falconSecret`, the script keeps it and copies nothing secret; add the keys FalconClusterGuard needs to that Secret. FalconClusterGuard supports one provisioning token for every component, so the script drops a per-component `provisioning_token` that differs from the top-level one and warns.
 
