@@ -9,7 +9,6 @@ import (
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/internal/controller/common/sensorversion"
-	"github.com/crowdstrike/falcon-operator/internal/controller/secretwatch"
 	"github.com/crowdstrike/falcon-operator/pkg/aws"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/falcon-operator/version"
@@ -28,7 +27,6 @@ import (
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -45,15 +43,11 @@ type FalconContainerReconciler struct {
 	reconcileObject func(client.Object)
 	tracker         sensorversion.Tracker
 	deprecations    k8sutils.DeprecationWarner
-	secretProblems  k8sutils.FalconSecretWarner
-	// SecretCache is a metadata-only cache of every Secret. When set, the controller reconciles a resource when the
-	// Secret its falconSecret names is written, so a rotation reaches the pods.
-	SecretCache cache.Cache
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *FalconContainerReconciler) SetupWithManager(mgr ctrl.Manager, tracker sensorversion.Tracker) error {
-	b := ctrl.NewControllerManagedBy(mgr).
+	containerController, err := ctrl.NewControllerManagedBy(mgr).
 		For(&falconv1alpha1.FalconContainer{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Namespace{}).
@@ -62,11 +56,8 @@ func (r *FalconContainerReconciler) SetupWithManager(mgr ctrl.Manager, tracker s
 		Owns(&corev1.Service{}).
 		Owns(&corev1.ServiceAccount{}).
 		Owns(&rbacv1.ClusterRoleBinding{}).
-		Owns(&arv1.MutatingWebhookConfiguration{})
-	if r.SecretCache != nil {
-		b = b.WatchesRawSource(secretwatch.Source(r.SecretCache, secretwatch.Containers(mgr.GetClient())))
-	}
-	containerController, err := b.Build(r)
+		Owns(&arv1.MutatingWebhookConfiguration{}).
+		Build(r)
 	if err != nil {
 		return err
 	}
@@ -315,29 +306,8 @@ func (r *FalconContainerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, fmt.Errorf("CA bundle not present in injector TLS Secret")
 	}
 
-	// With falconSecret the pods read the user's Secret themselves; the operator reads it into memory only for its own
-	// Falcon API calls.
-	secretVersion := ""
 	if falconContainer.Spec.FalconSecret.Enabled {
-		version, problem, err := k8sutils.CheckFalconSecret(ctx, r.Client, r.Reader, falconContainer.Spec.FalconSecret, falconContainer.Spec.InstallNamespace)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		r.secretProblems.Warn(r.Recorder, falconContainer, problem)
-		if err := k8sutils.SetFalconSecretCondition(r.Client, ctx, req, log, falconContainer, &falconContainer.Status.Conditions,
-			falconContainer.GetGeneration(), problem); err != nil {
-			return ctrl.Result{}, err
-		}
-		if problem != nil {
-			log.Info("Not deploying the injector until the falconSecret problem is fixed", "reason", problem.Reason)
-			return ctrl.Result{}, nil
-		}
-		secretVersion = version
-
 		if err = r.injectFalconSecretData(ctx, falconContainer, log); err != nil {
-			return ctrl.Result{}, err
-		}
-		if err := k8sutils.DeleteControlledSecret(ctx, r.Client, r.Reader, falconContainer, injectorConfigMapName, falconContainer.Spec.InstallNamespace); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -351,9 +321,6 @@ func (r *FalconContainerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, fmt.Errorf("failed to reconcile injector ConfigMap: %v", err)
 	}
 
-	if falconContainer.Spec.FalconSecret.Enabled {
-		sensitiveVersion = secretVersion
-	}
 	if _, err = r.reconcileDeployment(ctx, log, falconContainer, sensitiveVersion); err != nil {
 		err = r.StatusUpdate(ctx, req, log, falconContainer, falconv1alpha1.ConditionFailed, metav1.ConditionFalse, "Reconciling", fmt.Sprintf("failed to reconcile injector Deployment: %v", err))
 		if err != nil {

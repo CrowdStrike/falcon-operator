@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -257,106 +256,5 @@ func TestReconcile_KeepsProvisioningTokenInConfigMapWhenSecretWriteFails(t *test
 	}
 	if got := cm.Data["FALCONCTL_OPT_PROVISIONING_TOKEN"]; got != testProvisioningToken {
 		t.Errorf("ConfigMap FALCONCTL_OPT_PROVISIONING_TOKEN = %q, want it kept until the Secret holding it is written", got)
-	}
-}
-
-const userSecretName = "user-creds"
-
-func useFalconSecret(a *ClusterGuardController) {
-	a.cfg.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: testNamespace, SecretName: userSecretName}
-	a.cfg.FalconSecretVersion = "77"
-	// The controller holds the token in memory only; it must not reach any object.
-	a.cfg.Falcon.PToken = testProvisioningToken
-}
-
-// Catches: a container that keeps loading the operator-owned Secret, or reads the token from another Secret, key, or
-// as a required value.
-func TestReconcile_FalconSecretContainersReadUserSecretDirectly(t *testing.T) {
-	ctx := context.Background()
-	r, _, a := newTestController(t)
-	useFalconSecret(a)
-
-	if _, err := a.Reconcile(ctx); err != nil {
-		t.Fatalf("Reconcile() error: %v", err)
-	}
-
-	dep := getTestDeployment(t, r)
-	if len(dep.Spec.Template.Spec.Containers) != 3 {
-		t.Fatalf("got %d containers, want 3", len(dep.Spec.Template.Spec.Containers))
-	}
-	for _, c := range dep.Spec.Template.Spec.Containers {
-		var tok *corev1.EnvVar
-		for i := range c.Env {
-			if c.Env[i].Name == "FALCONCTL_OPT_PROVISIONING_TOKEN" {
-				tok = &c.Env[i]
-			}
-		}
-		if tok == nil || tok.ValueFrom == nil || tok.ValueFrom.SecretKeyRef == nil {
-			t.Errorf("container %s env has no secretKeyRef for the provisioning token: %+v", c.Name, c.Env)
-			continue
-		}
-		ref := tok.ValueFrom.SecretKeyRef
-		if ref.Name != userSecretName || ref.Key != "falcon-provisioning-token" || ref.Optional == nil || !*ref.Optional {
-			t.Errorf("container %s secretKeyRef = %+v, want optional falcon-provisioning-token of %s", c.Name, ref, userSecretName)
-		}
-		if loadsSecret(c.EnvFrom, sensitiveSecretKey.Name) {
-			t.Errorf("container %s still loads the operator-owned Secret: %+v", c.Name, c.EnvFrom)
-		}
-	}
-	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); err == nil {
-		t.Errorf("operator-owned Secret %s exists", sensitiveSecretKey.Name)
-	}
-}
-
-// Catches: the checksum ignoring the user's Secret version, or changing without a rotation.
-func TestReconcile_FalconSecretRotationChangesChecksum(t *testing.T) {
-	ctx := context.Background()
-	r, _, a := newTestController(t)
-	useFalconSecret(a)
-	if _, err := a.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	before := getTestDeployment(t, r).Spec.Template.Annotations[configChecksumAnnotation]
-
-	if _, err := a.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := getTestDeployment(t, r).Spec.Template.Annotations[configChecksumAnnotation]; got != before {
-		t.Errorf("checksum changed on a quiet reconcile: %q -> %q", before, got)
-	}
-
-	a.cfg.FalconSecretVersion = "78"
-	if _, err := a.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := getTestDeployment(t, r).Spec.Template.Annotations[configChecksumAnnotation]; got == before {
-		t.Errorf("checksum unchanged (%q) after the user Secret's version changed", got)
-	}
-}
-
-// Catches: leaving the earlier operator-owned Secret and its envFrom behind.
-func TestReconcile_FalconSecretUpgradeRemovesOwnedSecret(t *testing.T) {
-	ctx := context.Background()
-	r, _, a := newTestController(t)
-	a.cfg.Falcon.PToken = testProvisioningToken
-	if _, err := a.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); err != nil {
-		t.Fatalf("expected the inline path to create the Secret: %v", err)
-	}
-
-	useFalconSecret(a)
-	if _, err := a.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); err == nil {
-		t.Error("the CR's own Secret survived the move to the user's Secret")
-	}
-	for _, c := range getTestDeployment(t, r).Spec.Template.Spec.Containers {
-		if loadsSecret(c.EnvFrom, sensitiveSecretKey.Name) {
-			t.Errorf("container %s envFrom = %+v still loads the owned Secret", c.Name, c.EnvFrom)
-		}
 	}
 }

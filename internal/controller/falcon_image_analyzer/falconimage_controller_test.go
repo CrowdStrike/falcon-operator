@@ -180,8 +180,17 @@ var _ = Describe("FalconImageAnalyzer controller", func() {
 			clientId := "test-client-id"
 			clientSecret := "test-client-secret"
 			secretName := "falcon-secret"
-			// The pods read the Secret, so it lives in the namespace the image analyzer is installed in.
-			testSecretNamespace := imageAnalyzerNamespacedName.Namespace
+			testSecretNamespace := "falcon-secret"
+
+			falconSecretNamespace := corev1.Namespace{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      testSecretNamespace,
+					Namespace: testSecretNamespace,
+				},
+			}
+
+			err := k8sClient.Create(ctx, &falconSecretNamespace)
+			Expect(err).To(Not(HaveOccurred()))
 
 			testSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
@@ -195,7 +204,7 @@ var _ = Describe("FalconImageAnalyzer controller", func() {
 					"falcon-cid":           falconCID,
 				},
 			}
-			err := k8sClient.Create(ctx, testSecret)
+			err = k8sClient.Create(ctx, testSecret)
 			Expect(err).To(Not(HaveOccurred()))
 
 			By("Creating the FalconImageAnalyzer CR with FalconSecret configured")
@@ -281,13 +290,14 @@ var _ = Describe("FalconImageAnalyzer controller", func() {
 				Expect(imageAnalyzerConfigMap.Data).NotTo(HaveKey("AGENT_CLIENT_ID"))
 				Expect(imageAnalyzerConfigMap.Data).NotTo(HaveKey("AGENT_CLIENT_SECRET"))
 
-				By("Checking the pod reads the credentials from the user's Secret and nothing is copied")
-				env := imageAnalyzers[0].Env
-				Expect(env).To(ContainElement(And(HaveField("Name", "AGENT_CLIENT_ID"), HaveField("ValueFrom.SecretKeyRef.Name", secretName), HaveField("ValueFrom.SecretKeyRef.Key", "falcon-client-id"))))
-				Expect(env).To(ContainElement(And(HaveField("Name", "AGENT_CLIENT_SECRET"), HaveField("ValueFrom.SecretKeyRef.Name", secretName), HaveField("ValueFrom.SecretKeyRef.Key", "falcon-client-secret"))))
-				Expect(imageAnalyzerDeployment).NotTo(haveContainerWithSecretEnvFrom("falcon-image-analyzer", falconImageAnalyzer.Name+"-config-secret"))
-				err = k8sClient.Get(ctx, types.NamespacedName{Name: falconImageAnalyzer.Name + "-config-secret", Namespace: imageAnalyzerNamespacedName.Namespace}, &corev1.Secret{})
-				Expect(errors.IsNotFound(err)).To(BeTrue(), "no operator-owned Secret")
+				imageAnalyzerSecret := &corev1.Secret{}
+				err = k8sClient.Get(ctx, types.NamespacedName{Name: falconImageAnalyzer.Name + "-config-secret", Namespace: imageAnalyzerNamespacedName.Namespace}, imageAnalyzerSecret)
+				if err != nil {
+					return fmt.Errorf("failed to get imageAnalyzer sensitive secret: %w", err)
+				}
+				Expect(imageAnalyzerDeployment).To(haveContainerWithSecretEnvFrom("falcon-image-analyzer", falconImageAnalyzer.Name+"-config-secret"))
+				Expect(string(imageAnalyzerSecret.Data["AGENT_CLIENT_ID"])).To(Equal(clientId))
+				Expect(string(imageAnalyzerSecret.Data["AGENT_CLIENT_SECRET"])).To(Equal(clientSecret))
 
 				return nil
 			}, 10*time.Second, time.Second).Should(Succeed())
@@ -359,12 +369,10 @@ var _ = Describe("FalconImageAnalyzer controller", func() {
 
 				reconcileAnalyzer(2)
 
-				By("Checking the pod reads the user's Secret, and nothing is copied into an operator-owned Secret")
-				err := k8sClient.Get(ctx, types.NamespacedName{Name: ImageAnalyzerName + "-config-secret", Namespace: testNamespace.Name}, &corev1.Secret{})
-				Expect(errors.IsNotFound(err)).To(BeTrue(), "no operator-owned Secret: %v", err)
-				dep := &appsv1.Deployment{}
-				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: ImageAnalyzerName, Namespace: testNamespace.Name}, dep)).To(Succeed())
-				Expect(dep.Spec.Template.Spec.Containers[0].Env).To(ContainElement(HaveField("ValueFrom.SecretKeyRef.Name", secretName)))
+				By("Checking the Secret values were injected, so the warning had the chance to fire on them")
+				sensitive := &corev1.Secret{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: ImageAnalyzerName + "-config-secret", Namespace: testNamespace.Name}, sensitive)).To(Succeed())
+				Expect(string(sensitive.Data["AGENT_CLIENT_SECRET"])).To(Equal(clientSecret))
 				Expect(recorder.Events).To(BeEmpty())
 			})
 

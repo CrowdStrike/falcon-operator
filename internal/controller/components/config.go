@@ -25,17 +25,6 @@ type BaseConfig struct {
 	OpenShift            bool
 	CertManager          falconv1alpha1.FalconClusterGuardCertManager
 	CertManagerInstalled bool
-	// FalconSecret is the user's falconSecret. When enabled, the workloads read credentials from that Secret, which is
-	// in InstallNamespace, instead of an operator-owned copy.
-	FalconSecret falconv1alpha1.FalconSecret
-	// FalconSecretVersion is the resourceVersion of the user's Secret, recorded on the pod templates so a rotation
-	// rolls the pods.
-	FalconSecretVersion string
-}
-
-// UsesFalconSecret reports whether the workloads read their credentials from the user's falconSecret Secret.
-func (b BaseConfig) UsesFalconSecret() bool {
-	return b.FalconSecret.Enabled
 }
 
 // UseCertManager reports whether cert-manager issues the certificates: it is enabled in the spec and installed.

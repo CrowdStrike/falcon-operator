@@ -36,12 +36,6 @@ func (r *FalconImageAnalyzerReconciler) reconcileConfigMap(ctx context.Context, 
 		return false, "", err
 	}
 
-	if falconImageAnalyzer.Spec.FalconSecret.Enabled {
-		// The pods read the user's Secret; nothing is copied.
-		updated, err := r.applyConfigMap(ctx, req, log, falconImageAnalyzer, cm)
-		return updated, "", err
-	}
-
 	sensitiveVersion, err := r.reconcileSensitiveSecret(ctx, falconImageAnalyzer, sensitive)
 	if err != nil {
 		return false, "", err
