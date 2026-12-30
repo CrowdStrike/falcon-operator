@@ -132,6 +132,8 @@ kubectl create secret generic falcon-secrets -n $FALCON_SECRET_NAMESPACE \
 --from-literal=falcon-provisioning-token=$FALCON_PROVISIONING_TOKEN
 ```
 
+The secret can be in any namespace. The operator copies the client ID and secret into a secret it manages in the install namespace, which the image analyzer pods load, and copies it again when you update your secret, which restarts the pods. Both `falcon-client-id` and `falcon-client-secret` are required. If the secret or a key the workload needs is missing, the `Failed` condition reports `FalconSecretNotFound` or `FalconSecretInvalid`, naming the secret but never a value, and nothing is deployed until you fix it.
+
 ### Auto Proxy Configuration
 
 The operator will automatically configure the sensor's proxy configuration when the cluster proxy is configured on OpenShift via OLM. See the following documentation for more information:

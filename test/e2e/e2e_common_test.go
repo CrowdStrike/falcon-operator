@@ -92,12 +92,6 @@ func getCredentials() (client_id string, client_secret string) {
 // creating lets every test that needs the secret call it, whichever ran before. The credentials reach kubectl through
 // its environment, never its arguments.
 func ensureFalconSecret() (bool, error) {
-	return ensureFalconSecretNamed(falconSecretName)
-}
-
-// ensureFalconSecretNamed is ensureFalconSecret for a secret with a name other than falconSecretName, such as the
-// name GKE Autopilot requires.
-func ensureFalconSecretNamed(secretName string) (bool, error) {
 	falconClientID, falconClientSecret := getCredentials()
 	if falconClientID == "" || falconClientSecret == "" {
 		return false, nil
@@ -109,7 +103,7 @@ func ensureFalconSecretNamed(secretName string) (bool, error) {
 	}
 	secretCmd := exec.Command("sh", "-c",
 		fmt.Sprintf("kubectl create secret generic %s -n %s --from-literal=falcon-client-id=\"$FALCON_CLIENT_ID\" --from-literal=falcon-client-secret=\"$FALCON_CLIENT_SECRET\" --dry-run=client -o yaml | kubectl apply -f -",
-			secretName, falconSecretNamespace))
+			falconSecretName, falconSecretNamespace))
 	if _, err := utils.Run(secretCmd); err != nil {
 		return false, err
 	}
@@ -119,24 +113,16 @@ func ensureFalconSecretNamed(secretName string) (bool, error) {
 // addFalconSecretToManifest creates the Falcon API credentials secret and points the falconSecret of the manifest at it.
 // The credentials are never written to the manifest.
 func addFalconSecretToManifest(manifest string) {
-	addNamedFalconSecretToManifest(manifest, falconSecretName, true)
-}
-
-// addNamedFalconSecretToManifest is addFalconSecretToManifest for a secret named secretName. Set replaceSecretName to
-// false when the manifest already holds the secret name, as the GKE Autopilot sample does.
-func addNamedFalconSecretToManifest(manifest, secretName string, replaceSecretName bool) {
 	By("creating a k8s secret with Falcon API credentials")
-	created, err := ensureFalconSecretNamed(secretName)
-	ExpectWithOffset(2, err).NotTo(HaveOccurred())
+	created, err := ensureFalconSecret()
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	if created {
 		err = utils.ReplaceInFile(filepath.Join(projectDir, manifest),
 			"namespace: PLEASE_FILL_IN", fmt.Sprintf("namespace: %s", falconSecretNamespace))
-		ExpectWithOffset(2, err).NotTo(HaveOccurred())
-		if replaceSecretName {
-			err = utils.ReplaceInFile(filepath.Join(projectDir, manifest),
-				"secretName: PLEASE_FILL_IN", fmt.Sprintf("secretName: %s", secretName))
-			ExpectWithOffset(2, err).NotTo(HaveOccurred())
-		}
+		ExpectWithOffset(1, err).NotTo(HaveOccurred())
+		err = utils.ReplaceInFile(filepath.Join(projectDir, manifest),
+			"secretName: PLEASE_FILL_IN", fmt.Sprintf("secretName: %s", falconSecretName))
+		ExpectWithOffset(1, err).NotTo(HaveOccurred())
 	}
 }
 

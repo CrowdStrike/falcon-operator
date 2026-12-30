@@ -146,6 +146,8 @@ kubectl create secret generic falcon-secrets -n $FALCON_SECRET_NAMESPACE \
 --from-literal=falcon-provisioning-token=$FALCON_PROVISIONING_TOKEN
 ```
 
+The secret can be in any namespace. The operator copies the provisioning token into a secret it manages in the install namespace, which the injector pods load, and copies it again when you update your secret, which restarts the pods. If the secret or a key the workload needs is missing, the `Failed` condition reports `FalconSecretNotFound` or `FalconSecretInvalid`, naming the secret but never a value, and nothing is deployed until you fix it.
+
 #### AITap
 AITap requires configuration of the AI-DR Collector, and enabling AITap for namespaces and/or pods. The
 following guide explains the different options for enabling AITap for your AI workloads.
