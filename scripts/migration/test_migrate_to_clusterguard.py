@@ -256,6 +256,46 @@ def test_container_sensor_warned_when_top_level_credentials_change():
     assert any("spec.falcon_api" in w and "falconContainerSensor" in w for w in warnings)
 
 
+def test_inline_credentials_warn_without_leaking_values():
+    spec, warnings = run("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon_api:
+      client_id: inline-id-value
+      client_secret: inline-secret-value
+    falcon:
+      provisioning_token: abcd1234
+  falconClusterGuard:
+    falcon_api:
+      client_id: fcg-id-value
+    nodeSensor:
+      falcon:
+        provisioning_token: ef567890
+""")
+    assert spec["falcon_api"]["client_secret"] == "inline-secret-value"
+    assert spec["falconClusterGuard"]["falcon"]["provisioning_token"] == "abcd1234"
+
+    w = next(w for w in warnings if "deprecated" in w)
+    for field in ("spec.falcon_api.client_id", "spec.falcon_api.client_secret",
+                  "spec.falconClusterGuard.falcon_api.client_id", "spec.falconClusterGuard.falcon.provisioning_token",
+                  "spec.falconClusterGuard.nodeSensor.falcon.provisioning_token", "spec.falconSecret"):
+        assert field in w
+    assert not any(v in x for x in warnings for v in ("inline-id-value", "inline-secret-value", "fcg-id-value", "abcd1234", "ef567890"))
+
+
+def test_falcon_secret_only_has_no_deprecation_warning():
+    _, warnings = run("""\
+  falconSecret:
+    enabled: true
+    namespace: falcon-secrets
+    secretName: falcon-secret
+  falcon_api:
+    cloud_region: us-1
+  deployNodeSensor: true
+""")
+    assert not any("deprecated" in w for w in warnings)
+
+
 def test_falcon_merged_key_by_key_skipping_crd_defaults():
     """Exported manifests always contain falcon.apd: false and falcon.trace: none."""
     spec, warnings = run("""\
@@ -305,14 +345,14 @@ def test_admission_falcon_overrides_only_differing_keys():
   deployAdmissionController: true
   falconAdmission:
     falcon:
-      provisioning_token: abcd1234
+      aph: proxy.example.com
       trace: none
       tags: [shared]
       billing: metered
 """)
     fcg = spec["falconClusterGuard"]
     assert fcg["falcon"] == {"trace": "debug", "tags": ["shared"], "billing": "metered"}
-    assert fcg["controller"]["falcon"] == {"provisioning_token": "abcd1234", "trace": "none"}
+    assert fcg["controller"]["falcon"] == {"aph": "proxy.example.com", "trace": "none"}
     assert not any("falcon." in w for w in warnings)
 
 
@@ -436,11 +476,11 @@ def test_node_sensor_falcon_api_moved_to_fd_top_level():
 def test_fd_falcon_api_matching_sub_spec_no_warning():
     _, warnings = run("""\
   falcon_api:
-    client_id: same
+    cloud_region: us-2
   deployNodeSensor: true
   falconNodeSensor:
     falcon_api:
-      client_id: same
+      cloud_region: us-2
 """)
     assert not any("falcon_api" in w for w in warnings)
 

@@ -335,11 +335,6 @@ spec:
       - description: Enable injecting sensitive Falcon values from existing k8s secret
         displayName: Falcon Secret Enabled
         path: falconSecret.enabled
-      - description: Falcon OAuth2 API Client ID
-        displayName: Client ID
-        path: falcon_api.client_id
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:password
       - description: Configure a list of registries for the Falcon Image Analyzer
           to ignore.
         displayName: Exclusions List
@@ -388,13 +383,9 @@ spec:
           registry
         displayName: Registry Type
         path: registry.type
-      - description: Installation token that prevents unauthorized hosts from being
-          accidentally or maliciously added to your customer ID (CID).
-        displayName: Provisioning Token
-        path: falcon.provisioning_token
       - description: |-
-          FalconSecret config is used to inject k8s secrets with sensitive data for the FalconAPI.
-          The following Falcon values are supported by k8s secret injection:
+          FalconSecret names an existing k8s secret that provides the Falcon API client ID and secret and the provisioning
+          token. The following keys are read from the secret:
             falcon-client-id
             falcon-client-secret
             falcon-cid
@@ -414,11 +405,6 @@ spec:
           If using the API is not desired, the sensor can be manually configured by setting the Image field.
         displayName: Falcon Platform API Configuration
         path: falcon_api
-      - description: Falcon OAuth2 API Client Secret
-        displayName: Client Secret
-        path: falcon_api.client_secret
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:password
       - description: Configure a list of namespaces for Image Analyzer to ignore.
         displayName: Ignore Namespace List
         path: imageAnalyzer.exclusions.namespaces
@@ -643,19 +629,9 @@ spec:
       - description: Utilize default or Pay-As-You-Go billing.
         displayName: Billing
         path: controller.falcon.billing
-      - description: |-
-          Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-          Not replaced by the FalconSecret, which only sets the top-level provisioning token.
-        displayName: Provisioning Token
-        path: controller.falcon.provisioning_token
       - description: Utilize default or Pay-As-You-Go billing.
         displayName: Billing
         path: nodeSensor.falcon.billing
-      - description: |-
-          Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-          Not replaced by the FalconSecret, which only sets the top-level provisioning token.
-        displayName: Provisioning Token
-        path: nodeSensor.falcon.provisioning_token
       - description: |-
           How long node cleanup waits without any node finishing before deletion proceeds without the remaining nodes.
           The wait restarts whenever another node finishes, so large clusters that are still making progress are not cut
@@ -1130,11 +1106,6 @@ spec:
       - description: Enable injecting sensitive Falcon values from existing k8s secret
         displayName: Falcon Secret Enabled
         path: falconClusterGuard.falconSecret.enabled
-      - description: Falcon OAuth2 API Client ID
-        displayName: Client ID
-        path: falconClusterGuard.falcon_api.client_id
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:password
       - description: Configure a list of registries for the Falcon Image Analyzer
           to ignore.
         displayName: Exclusions List
@@ -1336,11 +1307,6 @@ spec:
           If using the API is not desired, the sensor can be manually configured.
         displayName: Falcon Platform API Configuration
         path: falcon_api
-      - description: Falcon OAuth2 API Client ID
-        displayName: Client ID
-        path: falcon_api.client_id
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:password
       - description: Allow pushing to docker registries over HTTPS with failed TLS
           verification. Note that this does not affect other TLS connections.
         displayName: Skip Registry TLS Verification
@@ -1384,13 +1350,9 @@ spec:
           or base64 encoded string
         displayName: Registry CA Certificate Bundle; optionally (double) base64 encoded
         path: falconAdmission.registry.tls.caCertificate
-      - description: Installation token that prevents unauthorized hosts from being
-          accidentally or maliciously added to your customer ID (CID).
-        displayName: Provisioning Token
-        path: falconClusterGuard.falcon.provisioning_token
       - description: |-
-          FalconSecret config is used to inject k8s secrets with sensitive data for the FalconAPI.
-          The following Falcon values are supported by k8s secret injection:
+          FalconSecret names an existing k8s secret that provides the Falcon API client ID and secret and the provisioning
+          token. The following keys are read from the secret:
             falcon-client-id
             falcon-client-secret
             falcon-cid
@@ -1410,11 +1372,6 @@ spec:
           If using the API is not desired, the sensor can be manually configured by setting the Image field.
         displayName: Falcon Platform API Configuration
         path: falconClusterGuard.falcon_api
-      - description: Falcon OAuth2 API Client Secret
-        displayName: Client Secret
-        path: falconClusterGuard.falcon_api.client_secret
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:password
       - description: Configure a list of namespaces for Image Analyzer to ignore.
         displayName: Ignore Namespace List
         path: falconClusterGuard.imageAnalyzer.exclusions.namespaces
@@ -1547,11 +1504,6 @@ spec:
       - description: Namespace where the Falcon k8s secret is located.
         displayName: Falcon Secret Namespace
         path: falconSecret.namespace
-      - description: Falcon OAuth2 API Client Secret
-        displayName: Client Secret
-        path: falcon_api.client_secret
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:password
       - description: Registry configures container image registry to which registry
           image will be pushed.
         displayName: Registry Configuration for FalconAdmission, FalconImageanalyzer,
@@ -2151,19 +2103,9 @@ spec:
       - description: Utilize default or Pay-As-You-Go billing.
         displayName: Billing
         path: falconClusterGuard.controller.falcon.billing
-      - description: |-
-          Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-          Not replaced by the FalconSecret, which only sets the top-level provisioning token.
-        displayName: Provisioning Token
-        path: falconClusterGuard.controller.falcon.provisioning_token
       - description: Utilize default or Pay-As-You-Go billing.
         displayName: Billing
         path: falconClusterGuard.nodeSensor.falcon.billing
-      - description: |-
-          Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-          Not replaced by the FalconSecret, which only sets the top-level provisioning token.
-        displayName: Provisioning Token
-        path: falconClusterGuard.nodeSensor.falcon.provisioning_token
       - description: |-
           How long node cleanup waits without any node finishing before deletion proceeds without the remaining nodes.
           The wait restarts whenever another node finishes, so large clusters that are still making progress are not cut

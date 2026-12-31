@@ -16,8 +16,10 @@ import (
 	"github.com/crowdstrike/falcon-operator/internal/controller/components/image_analyzer"
 	"github.com/crowdstrike/falcon-operator/internal/controller/components/node_sensor"
 	"github.com/crowdstrike/falcon-operator/internal/controller/predicates"
+	"github.com/crowdstrike/falcon-operator/internal/controller/secretwatch"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/falcon-operator/version"
+	"github.com/crowdstrike/gofalcon/falcon"
 	"github.com/go-logr/logr"
 	arv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
@@ -27,10 +29,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -60,7 +64,12 @@ type FalconClusterGuardReconciler struct {
 	RuntimeScheme        *runtime.Scheme
 	OpenShift            bool
 	CertManagerInstalled bool
-	log                  logr.Logger
+	Recorder             events.EventRecorder
+	// SecretCache, when set, is a metadata-only cache of all Secrets, used to reconcile on falconSecret changes.
+	SecretCache    cache.Cache
+	secretProblems commonctrl.FalconSecretWarner
+	deprecations   commonctrl.DeprecationWarner
+	log            logr.Logger
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -91,6 +100,9 @@ func (r *FalconClusterGuardReconciler) SetupWithManager(mgr ctrl.Manager) error 
 	if r.CertManagerInstalled {
 		b = b.Owns(&certv1.Certificate{}, builder.WithPredicates(labelPredicate)).
 			Owns(&certv1.Issuer{}, builder.WithPredicates(labelPredicate))
+	}
+	if r.SecretCache != nil {
+		b = b.WatchesRawSource(secretwatch.Source(r.SecretCache, secretwatch.ClusterGuards(mgr.GetClient())))
 	}
 	return b.Complete(r)
 }
@@ -136,6 +148,7 @@ func (r *FalconClusterGuardReconciler) GetLog() logr.Logger {
 //+kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;update
 //+kubebuilder:rbac:groups="security.openshift.io",resources=securitycontextconstraints,resourceNames=privileged,verbs=use
 //+kubebuilder:rbac:groups=falcon.crowdstrike.com,resources=installguardowners,verbs=get;list;watch;create;update;delete
+//+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -155,6 +168,8 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 	}
 
 	r.log.Info("Reconciling FalconClusterGuard")
+
+	r.warnDeprecatedFields(falconClusterGuard)
 
 	// Recorded before any status write re-fetches falconClusterGuard, so conditions never claim a newer generation than
 	// the spec read here.
@@ -210,16 +225,28 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 		return ctrl.Result{RequeueAfter: legacyConflictRequeue}, nil
 	}
 
-	// Inject sensitive values from a k8s Secret before any reconciliation that uses them
-	if falconClusterGuard.Spec.FalconSecret.Enabled {
-		if err := r.injectFalconSecretData(ctx, falconClusterGuard); err != nil {
-			r.log.Error(err, "Failed to inject FalconSecret data")
-			return ctrl.Result{}, err
-		}
+	// The image analyzer cannot run without the Falcon API client credentials.
+	var requiredKeys []string
+	if falconClusterGuard.Spec.ImageAnalyzer.IsEnabled() {
+		requiredKeys = []string{"falcon-client-id", "falcon-client-secret"}
+	}
+	if stop, err := r.falconSecretReport().Check(ctx, r.Client, r.Reader, req, r.log, falconClusterGuard,
+		&falconClusterGuard.Status.Conditions, falconClusterGuard.Spec.FalconSecret, requiredKeys...); stop || err != nil {
+		return ctrl.Result{}, err
 	}
 
-	apiConfig := falconAPIConfig(falconClusterGuard)
-	cid, err := resolveCID(ctx, falconClusterGuard, apiConfig)
+	creds, err := r.loadCredentials(ctx, &falconClusterGuard.Spec)
+	if err != nil {
+		r.log.Error(err, "Failed to read the FalconSecret")
+		return ctrl.Result{}, err
+	}
+
+	falconAPI := creds.componentFalconAPI(falconClusterGuard.Spec.FalconAPI)
+	var apiConfig *falcon.ApiConfig
+	if creds.ClientID != "" && creds.ClientSecret != "" {
+		apiConfig = falconAPI.ApiConfig()
+	}
+	cid, err := resolveCID(ctx, &falconClusterGuard.Spec, creds, apiConfig)
 	if err != nil {
 		r.log.Error(err, "Failed to resolve Falcon CID")
 		return ctrl.Result{}, err
@@ -227,7 +254,7 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	crowdStrikeRegistry := falconClusterGuard.Spec.Registry.Type == falconv1alpha1.RegistryTypeFalconClusterGuardCrowdStrike
 	if crowdStrikeRegistry && apiConfig == nil {
-		return ctrl.Result{}, errors.New("registry.type crowdstrike requires Falcon API credentials: set falcon_api.client_id and falcon_api.client_secret, or falconSecret")
+		return ctrl.Result{}, errors.New("registry.type crowdstrike requires Falcon API credentials, which should be provided through falconSecret (falcon-client-id and falcon-client-secret)")
 	}
 
 	imgCfg := image.Config{
@@ -316,7 +343,7 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 		ImagePullSecrets:     imagePullSecrets,
 		Cid:                  cid,
 		ClusterName:          falconClusterGuard.GetClusterName(),
-		Falcon:               falconClusterGuard.Spec.Falcon,
+		Falcon:               creds.sensorConfig(falconClusterGuard.Spec.Falcon),
 		OpenShift:            r.OpenShift,
 		CertManager:          falconClusterGuard.Spec.CertManager,
 		CertManagerInstalled: r.CertManagerInstalled,
@@ -326,8 +353,6 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 	nodeSensorEnabled := falconClusterGuard.Spec.NodeSensor.IsEnabled()
 	imageAnalyzerEnabled := falconClusterGuard.Spec.ImageAnalyzer.IsEnabled()
 
-	// Build every component config before any of them runs: status updates re-fetch the CR into
-	// falconClusterGuard, which drops data injected from the FalconSecret.
 	controllerBase, nodeBase := base, base
 	controllerBase.Falcon = falconClusterGuard.Spec.ClusterGuardControllerConfig.Falcon.ApplyTo(base.Falcon)
 	nodeBase.Falcon = falconClusterGuard.Spec.NodeSensor.Falcon.ApplyTo(base.Falcon)
@@ -337,14 +362,14 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 	})
 	nodeSensor := node_sensor.New(r, node_sensor.Config{
 		BaseConfig:                    nodeBase,
-		FalconAPI:                     falconClusterGuard.Spec.FalconAPI.API(),
+		FalconAPI:                     falconAPI,
 		NodeSensor:                    falconClusterGuard.Spec.NodeSensor,
 		ClusterGuardControllerEnabled: clusterGuardControllerEnabled,
 	})
 	imageAnalyzer := image_analyzer.New(r, image_analyzer.Config{
 		BaseConfig:        base,
 		ImageAnalyzerSpec: falconClusterGuard.Spec.ImageAnalyzer,
-		FalconAPI:         falconClusterGuard.Spec.FalconAPI.API(),
+		FalconAPI:         falconAPI,
 	})
 
 	// The finalizer guarantees node cleanup runs before the CR, and with it the sensor DaemonSet, is deleted. In
@@ -384,7 +409,7 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 			}
 		}
 		if result, err := clusterGuardController.Reconcile(ctx); err != nil || result.RequeueAfter > 0 {
-			return result, err
+			return r.componentResult(ctx, req, falconClusterGuard, result, err)
 		}
 	} else if err := clusterGuardController.Cleanup(ctx); err != nil {
 		return ctrl.Result{}, err
@@ -392,7 +417,7 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	if nodeSensorEnabled {
 		if result, err := nodeSensor.Reconcile(ctx); err != nil || result.RequeueAfter > 0 {
-			return result, err
+			return r.componentResult(ctx, req, falconClusterGuard, result, err)
 		}
 	} else {
 		if result, err := nodeSensor.Cleanup(ctx); err != nil || result.RequeueAfter > 0 {
@@ -407,7 +432,7 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	if imageAnalyzerEnabled {
 		if result, err := imageAnalyzer.Reconcile(ctx); err != nil || result.RequeueAfter > 0 {
-			return result, err
+			return r.componentResult(ctx, req, falconClusterGuard, result, err)
 		}
 	} else if err := imageAnalyzer.Cleanup(ctx); err != nil {
 		return ctrl.Result{}, err
@@ -428,6 +453,12 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 	if base.UseCertManager() {
 		readyConditions = append(readyConditions, falconv1alpha1.ConditionCertManagerReady)
 	}
+	// Clear a SecretConflict reported by an earlier reconcile.
+	if err := r.falconSecretReport().Report(ctx, r.Client, req, r.log, falconClusterGuard, &falconClusterGuard.Status.Conditions,
+		nil, falconv1alpha1.ReasonSecretConflict); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	if ready, reason, message := componentsReadiness(falconClusterGuard.Status.Conditions, readyConditions); !ready {
 		r.logNotReady(falconClusterGuard.Status.Conditions, readyConditions)
 		if err := r.setCondition(ctx, req, falconClusterGuard, generation,
@@ -525,5 +556,28 @@ func (r *FalconClusterGuardReconciler) logNotReady(conditions []metav1.Condition
 			r.log.Info("FalconClusterGuard component is not ready", "condition", t, "reason", c.Reason,
 				"message", c.Message, "requeueAfter", commonctrl.WorkloadNotReadyRequeue)
 		}
+	}
+}
+
+func (r *FalconClusterGuardReconciler) falconSecretReport() commonctrl.FalconSecretReport {
+	return commonctrl.FalconSecretReport{Recorder: r.Recorder, Warner: &r.secretProblems}
+}
+
+// componentResult reports a SecretConflict from a component on the FalconClusterGuard.
+func (r *FalconClusterGuardReconciler) componentResult(ctx context.Context, req ctrl.Request, fcg *falconv1alpha1.FalconClusterGuard,
+	result ctrl.Result, err error) (ctrl.Result, error) {
+	problem := commonctrl.AsFalconSecretProblem(err)
+	if problem == nil {
+		return result, err
+	}
+	return ctrl.Result{RequeueAfter: commonctrl.SecretConflictRequeue},
+		r.falconSecretReport().Report(ctx, r.Client, req, r.log, fcg, &fcg.Status.Conditions, problem)
+}
+
+// warnDeprecatedFields warns once per generation about credentials set inline in the spec.
+func (r *FalconClusterGuardReconciler) warnDeprecatedFields(fcg *falconv1alpha1.FalconClusterGuard) {
+	fields := commonctrl.ClusterGuardInlineSecretFields("spec", &fcg.Spec)
+	if r.deprecations.Warn(r.Recorder, fcg, fields) {
+		r.log.Info("WARNING: "+commonctrl.DeprecationMessage(fields), "fields", fields)
 	}
 }

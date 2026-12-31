@@ -56,6 +56,12 @@ func TestImageAnalyzerDeploymentFromConfig_Basic(t *testing.T) {
 	if dep.Spec.Template.Spec.ServiceAccountName != "fcg-iar-sa" {
 		t.Errorf("expected serviceAccountName %q, got %q", "fcg-iar-sa", dep.Spec.Template.Spec.ServiceAccountName)
 	}
+	// The API client credentials are split out of the ConfigMap into a Secret the container must also load.
+	envFrom := dep.Spec.Template.Spec.Containers[0].EnvFrom
+	if len(envFrom) != 2 || envFrom[0].ConfigMapRef == nil || envFrom[0].ConfigMapRef.Name != "fcg-iar-config" ||
+		envFrom[1].SecretRef == nil || envFrom[1].SecretRef.Name != "fcg-iar-config-secret" {
+		t.Errorf("envFrom = %+v, want the ConfigMap fcg-iar-config then the Secret fcg-iar-config-secret", envFrom)
+	}
 	// The app label is left out of the selector, which is immutable, so existing Deployments keep matching their pods.
 	if got := dep.Spec.Template.Spec.Containers[0].Name; got != "falcon-image-analyzer" {
 		t.Errorf("expected container falcon-image-analyzer, got %q", got)

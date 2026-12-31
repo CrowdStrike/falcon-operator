@@ -38,8 +38,9 @@ func (n *NodeSensor) withAppLabels(l map[string]string, appName string) map[stri
 }
 
 type NodeSensor struct {
-	r   k8sutils.Reconciler
-	cfg Config
+	r                k8sutils.Reconciler
+	cfg              Config
+	sensitiveVersion string
 }
 
 func New(r k8sutils.Reconciler, cfg Config) *NodeSensor {
@@ -53,6 +54,10 @@ func (n *NodeSensor) Reconcile(ctx context.Context) (ctrl.Result, error) {
 		return ctrl.Result{}, err
 	}
 	if err := n.reconcilePriorityClass(ctx); err != nil {
+		return ctrl.Result{}, err
+	}
+	// Written before the ConfigMap drops the sensitive keys, so a failed write leaves them in the ConfigMap.
+	if err := n.reconcileSensitiveSecret(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := n.reconcileConfigMap(ctx); err != nil {
@@ -126,6 +131,9 @@ func (n *NodeSensor) Cleanup(ctx context.Context) (ctrl.Result, error) {
 	ns := n.cfg.InstallNamespace
 	objs := []client.Object{
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.ClusterGuardNodeSensorConfigMapName, Namespace: ns}},
+		// Either name: GKE Autopilot may have been toggled.
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardNodeSensorConfigMapName), Namespace: ns}},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.ClusterGuardGKEAutoPilotSecretName, Namespace: ns}},
 		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.ClusterGuardNodeSensorClusterRoleBindingName}},
 		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.ClusterGuardNodeSensorServiceAccountName, Namespace: ns}},
 		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.ClusterGuardNodeSensorCleanupServiceAccountName, Namespace: ns}},

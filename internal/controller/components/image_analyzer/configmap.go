@@ -45,7 +45,30 @@ func (ia *ImageAnalyzer) reconcileConfigMap(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
+// buildConfigMap builds the ConfigMap for the Image Analyzer, without the sensitive keys.
 func (ia *ImageAnalyzer) buildConfigMap() (*corev1.ConfigMap, error) {
+	data := ia.buildEnv()
+	pkgcommon.SplitSensitiveEnv(data)
+
+	cm := assets.SensorConfigMap(pkgcommon.FCGImageAnalyzerConfigMapName, ia.cfg.InstallNamespace, pkgcommon.FCGImageAnalyzerComponentName, data)
+	ia.withAppLabels(cm.Labels)
+	return cm, nil
+}
+
+// reconcileSensitiveSecret syncs the Secret holding the sensitive keys and records its resourceVersion.
+func (ia *ImageAnalyzer) reconcileSensitiveSecret(ctx context.Context) error {
+	version, err := k8sutils.SyncSecret(ctx, ia.r, ia.r.GetK8sReader(), ia.r.GetScheme(), ia.cfg.Owner,
+		pkgcommon.SensitiveSecretName(pkgcommon.FCGImageAnalyzerConfigMapName), ia.cfg.InstallNamespace,
+		pkgcommon.FCGImageAnalyzerComponentName, pkgcommon.SplitSensitiveEnv(ia.buildEnv()))
+	if err != nil {
+		return err
+	}
+	ia.sensitiveVersion = version
+	return nil
+}
+
+// buildEnv returns the full Image Analyzer environment, including the sensitive keys.
+func (ia *ImageAnalyzer) buildEnv() map[string]string {
 	spec := ia.cfg.ImageAnalyzerSpec
 	data := map[string]string{}
 
@@ -101,7 +124,5 @@ func (ia *ImageAnalyzer) buildConfigMap() (*corev1.ConfigMap, error) {
 		data["AGENT_TEMP_MOUNT_SIZE"] = spec.VolumeSizeLimit
 	}
 
-	cm := assets.SensorConfigMap(pkgcommon.FCGImageAnalyzerConfigMapName, ia.cfg.InstallNamespace, pkgcommon.FCGImageAnalyzerComponentName, data)
-	ia.withAppLabels(cm.Labels)
-	return cm, nil
+	return data
 }

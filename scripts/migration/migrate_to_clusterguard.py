@@ -30,6 +30,9 @@ Shared credentials:
   never replace a configured value.
   They are never written under falconClusterGuard: the FalconDeployment controller passes its own
   top-level values to FalconClusterGuard, and a copy there would override them.
+  Credentials set inline (falcon_api.client_id, falcon_api.client_secret, and any provisioning_token
+  or falcon_api under falconClusterGuard) are migrated unchanged with a warning that names the fields,
+  never their values.
 
 Cluster name:
   Every component shares falconClusterGuard.clusterName. A value already in the manifest wins,
@@ -434,6 +437,28 @@ def _promote_credentials(spec: CommentedMap, deployed: dict[str, bool], warnings
                     f"FalconDeployment spec.{field} changed ({', '.join(changed)}) to match the migrated components; "
                     f"the container sensor also reads it, so set falconContainerSensor.{field} if it needs the previous values"
                 )
+
+
+def _warn_inline_credentials(spec: CommentedMap, warnings: list) -> None:
+    """Warn about credentials left inline in the migrated manifest, naming the fields but never their values."""
+    fcg = spec.get("falconClusterGuard") or {}
+    found = [
+        f"spec.{path}.{key}"
+        for path, section in (("falcon_api", spec.get("falcon_api")), ("falconClusterGuard.falcon_api", fcg.get("falcon_api")))
+        for key in ("client_id", "client_secret")
+        if isinstance(section, dict) and not _is_unset(section.get(key))
+    ]
+    for path, section in (("falconClusterGuard", fcg), ("falconClusterGuard.controller", fcg.get("controller")),
+                          ("falconClusterGuard.nodeSensor", fcg.get("nodeSensor"))):
+        falcon = section.get("falcon") if isinstance(section, dict) else None
+        if isinstance(falcon, dict) and not _is_unset(falcon.get("provisioning_token")):
+            found.append(f"spec.{path}.falcon.provisioning_token")
+    if found:
+        warnings.append(
+            f"{', '.join(found)} set in the manifest will be deprecated in an upcoming release and is stored in plain "
+            "text; move the values to a Secret named by spec.falconSecret (keys "
+            "falcon-client-id, falcon-client-secret, falcon-provisioning-token) and removing them from the manifest"
+        )
 
 
 def migrate_node_sensor(node_sensor: CommentedMap, fcg: CommentedMap, warnings: list) -> None:
@@ -914,6 +939,8 @@ def migrate(doc: CommentedMap, warnings: list) -> None:
     # FalconClusterGuard on its default registry. spec.registry itself stays for the container sensor.
     if spec.get("registry") and "registry" not in fcg and (admission_enabled or image_analyzer_enabled):
         _translate_registry(spec["registry"], fcg, warnings, "FalconDeployment spec.registry")
+
+    _warn_inline_credentials(spec, warnings)
 
     _group_deploy_flags(spec)
 

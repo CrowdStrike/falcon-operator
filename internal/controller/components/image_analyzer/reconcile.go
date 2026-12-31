@@ -23,8 +23,9 @@ type Config struct {
 
 // ImageAnalyzer owns the reconciliation of all Image Analyzer sub-resources.
 type ImageAnalyzer struct {
-	r   k8sutils.Reconciler
-	cfg Config
+	r                k8sutils.Reconciler
+	cfg              Config
+	sensitiveVersion string
 }
 
 // New returns an ImageAnalyzer ready to reconcile.
@@ -44,6 +45,10 @@ func (ia *ImageAnalyzer) Reconcile(ctx context.Context) (ctrl.Result, error) {
 		return ctrl.Result{}, err
 	}
 	if err := ia.reconcileClusterRoleBinding(ctx); err != nil {
+		return ctrl.Result{}, err
+	}
+	// Written before the ConfigMap drops the sensitive keys, so a failed write leaves them in the ConfigMap.
+	if err := ia.reconcileSensitiveSecret(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
 	configUpdated, err := ia.reconcileConfigMap(ctx)

@@ -408,6 +408,50 @@ func TestMergeEnvVars(t *testing.T) {
 	}
 }
 
+func TestSplitSensitiveEnv(t *testing.T) {
+	data := map[string]string{
+		"FALCONCTL_OPT_CID":                "cid",
+		"FALCONCTL_OPT_PROVISIONING_TOKEN": "0123abcd",
+		"FALCONCTL_OPT_TRACE":              "info",
+		"AGENT_CLIENT_ID":                  "client-id",
+		"AGENT_CLIENT_SECRET":              "client-secret",
+	}
+
+	sensitive := SplitSensitiveEnv(data)
+
+	wantData := map[string]string{
+		"FALCONCTL_OPT_CID":   "cid",
+		"FALCONCTL_OPT_TRACE": "info",
+	}
+	if !reflect.DeepEqual(data, wantData) {
+		t.Errorf("SplitSensitiveEnv() left data = %v, want %v", data, wantData)
+	}
+	wantSensitive := map[string][]byte{
+		"FALCONCTL_OPT_PROVISIONING_TOKEN": []byte("0123abcd"),
+		"AGENT_CLIENT_ID":                  []byte("client-id"),
+		"AGENT_CLIENT_SECRET":              []byte("client-secret"),
+	}
+	if !reflect.DeepEqual(sensitive, wantSensitive) {
+		t.Errorf("SplitSensitiveEnv() = %v, want %v", sensitive, wantSensitive)
+	}
+}
+
+func TestSplitSensitiveEnvNone(t *testing.T) {
+	data := map[string]string{"FALCONCTL_OPT_TRACE": "info"}
+
+	sensitive := SplitSensitiveEnv(data)
+
+	if len(sensitive) != 0 {
+		t.Errorf("SplitSensitiveEnv() = %v, want empty", sensitive)
+	}
+	if sensitive == nil {
+		t.Error("SplitSensitiveEnv() = nil, want an empty map so the Secret Data compares equal to an empty existing Secret")
+	}
+	if !reflect.DeepEqual(data, map[string]string{"FALCONCTL_OPT_TRACE": "info"}) {
+		t.Errorf("SplitSensitiveEnv() changed data without sensitive keys: %v", data)
+	}
+}
+
 func TestConfigMapChecksum(t *testing.T) {
 	cm := func(data map[string]string) *corev1.ConfigMap {
 		return &corev1.ConfigMap{Data: data}
@@ -451,4 +495,14 @@ func TestConfigMapChecksum(t *testing.T) {
 			t.Errorf("expected stable checksum for empty ConfigMap, got %q and %q", a, b)
 		}
 	})
+}
+
+func TestSecretEnvFrom(t *testing.T) {
+	got := SecretEnvFrom(SensitiveSecretName("falcon-config"))
+	if got.SecretRef == nil || got.SecretRef.Name != "falcon-config-secret" {
+		t.Fatalf("SecretEnvFrom() = %+v, want a secretRef to falcon-config-secret", got)
+	}
+	if got.SecretRef.Optional != nil && *got.SecretRef.Optional {
+		t.Errorf("SecretEnvFrom() Optional = true, want required")
+	}
 }

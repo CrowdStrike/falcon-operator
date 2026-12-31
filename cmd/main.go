@@ -47,6 +47,7 @@ import (
 	falcondeployment "github.com/crowdstrike/falcon-operator/internal/controller/falcon_deployment"
 	imageanalyzercontroller "github.com/crowdstrike/falcon-operator/internal/controller/falcon_image_analyzer"
 	nodecontroller "github.com/crowdstrike/falcon-operator/internal/controller/falcon_node"
+	"github.com/crowdstrike/falcon-operator/internal/controller/secretwatch"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/falcon-operator/version"
 	// +kubebuilder:scaffold:imports
@@ -296,11 +297,17 @@ func main() {
 		os.Exit(1)
 	}
 	if err = (&falcondeployment.FalconDeploymentReconciler{
-		Client: mgr.GetClient(),
-		Reader: mgr.GetAPIReader(),
-		Scheme: mgr.GetScheme(),
+		Client:   mgr.GetClient(),
+		Reader:   mgr.GetAPIReader(),
+		Scheme:   mgr.GetScheme(),
+		Recorder: mgr.GetEventRecorder("falcon-deployment-controller"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "FalconDeployment")
+		os.Exit(1)
+	}
+	secretCache, err := secretwatch.New(mgr)
+	if err != nil {
+		setupLog.Error(err, "unable to create the Secret metadata cache")
 		os.Exit(1)
 	}
 	if err = (&clusterguardcontroller.FalconClusterGuardReconciler{
@@ -309,6 +316,8 @@ func main() {
 		RuntimeScheme:        mgr.GetScheme(),
 		OpenShift:            openShift,
 		CertManagerInstalled: certManager,
+		Recorder:             mgr.GetEventRecorder("falcon-cluster-guard-controller"),
+		SecretCache:          secretCache,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "FalconClusterGuard")
 		os.Exit(1)

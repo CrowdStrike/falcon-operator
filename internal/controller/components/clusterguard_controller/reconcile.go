@@ -22,8 +22,9 @@ type Config struct {
 
 // ClusterGuardController owns the reconciliation of all clusterguard controller sub-resources.
 type ClusterGuardController struct {
-	r   k8sutils.Reconciler
-	cfg Config
+	r                k8sutils.Reconciler
+	cfg              Config
+	sensitiveVersion string
 }
 
 // New returns a ClusterGuardController ready to reconcile.
@@ -57,6 +58,10 @@ func (a *ClusterGuardController) Reconcile(ctx context.Context) (ctrl.Result, er
 		return ctrl.Result{}, err
 	}
 	if err := a.reconcileInstallGuardOwner(ctx); err != nil {
+		return ctrl.Result{}, err
+	}
+	// Written before the ConfigMap drops the sensitive keys, so a failed write leaves them in the ConfigMap.
+	if err := a.reconcileSensitiveSecret(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
 	// A ConfigMap change rolls the pods through the Deployment's config checksum in reconcileDeployment.

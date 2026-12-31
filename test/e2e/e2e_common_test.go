@@ -101,6 +101,27 @@ func updateManifestApiCreds(manifest string) {
 	}
 }
 
+// ensureFalconSecret applies the falconSecret, and its namespace, from FALCON_CLIENT_ID and FALCON_CLIENT_SECRET, and
+// reports whether they were set.
+func ensureFalconSecret() (bool, error) {
+	falconClientID, falconClientSecret := getCredentials()
+	if falconClientID == "" || falconClientSecret == "" {
+		return false, nil
+	}
+	namespaceCmd := exec.Command("sh", "-c",
+		fmt.Sprintf("kubectl create ns %s --dry-run=client -o yaml | kubectl apply -f -", falconSecretNamespace))
+	if _, err := utils.Run(namespaceCmd); err != nil {
+		return false, err
+	}
+	secretCmd := exec.Command("sh", "-c",
+		fmt.Sprintf("kubectl create secret generic %s -n %s --from-literal=falcon-client-id=\"$FALCON_CLIENT_ID\" --from-literal=falcon-client-secret=\"$FALCON_CLIENT_SECRET\" --dry-run=client -o yaml | kubectl apply -f -",
+			falconSecretName, falconSecretNamespace))
+	if _, err := utils.Run(secretCmd); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func addFalconSecretToManifest(manifest string) {
 	falconClientID, falconClientSecret := getCredentials()
 
@@ -190,7 +211,8 @@ func fcgBuildStage() falconv1alpha1.FalconBuildStage {
 	return falconv1alpha1.FalconBuildStage(os.Getenv("FCG_BUILD_STAGE"))
 }
 
-// loadManifest reads a manifest file, unmarshals it into the provided object, and updates credentials
+// loadManifest reads a manifest file, unmarshals it into the provided object, and updates credentials; a
+// FalconClusterGuard is pointed at the falconSecret instead.
 func loadManifest(manifest string, obj any) error {
 	manifestPath := filepath.Join(projectDir, manifest)
 	data, err := os.ReadFile(manifestPath)
@@ -208,6 +230,14 @@ func loadManifest(manifest string, obj any) error {
 		if stage := fcgBuildStage(); stage != "" {
 			fcg.Spec.Internal.BuildStage = stage
 		}
+		created, err := ensureFalconSecret()
+		if err != nil {
+			return err
+		}
+		if created {
+			fcg.Spec.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: falconSecretNamespace, SecretName: falconSecretName}
+		}
+		return nil
 	}
 
 	falconClientID, falconClientSecret := getCredentials()
@@ -229,9 +259,6 @@ func loadManifest(manifest string, obj any) error {
 		v.Spec.FalconAPI.ClientId = falconClientID
 		v.Spec.FalconAPI.ClientSecret = falconClientSecret
 	case *falconv1alpha1.FalconDeployment:
-		v.Spec.FalconAPI.ClientId = falconClientID
-		v.Spec.FalconAPI.ClientSecret = falconClientSecret
-	case *falconv1alpha1.FalconClusterGuard:
 		v.Spec.FalconAPI.ClientId = falconClientID
 		v.Spec.FalconAPI.ClientSecret = falconClientSecret
 	}
@@ -256,7 +283,7 @@ func applyManifest(obj any, namespace string) error {
 
 // applyManifestFile reads a manifest file, injects Falcon API credentials into the
 // raw YAML map (avoiding Go struct round-trip which zeroes unset enum fields), and
-// applies it via kubectl. Use this instead of loadManifest+applyManifest when the
+// applies it via kubectl. A manifest that enables falconSecret is pointed at the e2e secret instead. Use this instead of loadManifest+applyManifest when the
 // manifest contains enum fields that must not be serialized as empty strings.
 func applyManifestFile(manifest string) error {
 	manifestPath := filepath.Join(projectDir, manifest)
@@ -273,13 +300,18 @@ func applyManifestFile(manifest string) error {
 	setFCGNodeSensorMaxUnavailable(raw)
 	setFCGBuildStage(raw)
 
-	falconClientID, falconClientSecret := getCredentials()
-	if falconClientID != "" && falconClientSecret != "" {
-		spec, _ := raw["spec"].(map[string]any)
-		if spec == nil {
-			spec = map[string]any{}
-			raw["spec"] = spec
+	spec := nestedMap(raw, "spec")
+	falconSecret, _ := spec["falconSecret"].(map[string]any)
+	if enabled, _ := falconSecret["enabled"].(bool); enabled {
+		created, err := ensureFalconSecret()
+		if err != nil {
+			return err
 		}
+		if created {
+			falconSecret["namespace"] = falconSecretNamespace
+			falconSecret["secretName"] = falconSecretName
+		}
+	} else if falconClientID, falconClientSecret := getCredentials(); falconClientID != "" && falconClientSecret != "" {
 		falconAPI, _ := spec["falcon_api"].(map[string]any)
 		if falconAPI == nil {
 			falconAPI = map[string]any{}
@@ -350,33 +382,6 @@ func nestedMap(m map[string]any, key string) map[string]any {
 		m[key] = child
 	}
 	return child
-}
-
-// applyFalconDeploymentWithFalconSecret creates the Falcon API credentials secret, applies the FalconDeployment
-// manifest, and points its falconSecret at the secret.
-func applyFalconDeploymentWithFalconSecret(manifest string) {
-	By("creating a k8s secret with Falcon API credentials")
-	falconClientID, falconClientSecret := getCredentials()
-	if falconClientID != "" && falconClientSecret != "" {
-		createNamespaceCmd := exec.Command("kubectl", "create", "ns", falconSecretNamespace)
-		_, err := utils.Run(createNamespaceCmd)
-		ExpectWithOffset(2, err).NotTo(HaveOccurred())
-		createSecretCmd := exec.Command("sh", "-c",
-			fmt.Sprintf("kubectl create secret generic %s -n %s --from-literal=falcon-client-id=\"$FALCON_CLIENT_ID\" --from-literal=falcon-client-secret=\"$FALCON_CLIENT_SECRET\"",
-				falconSecretName, falconSecretNamespace))
-		_, err = utils.Run(createSecretCmd)
-		ExpectWithOffset(2, err).NotTo(HaveOccurred())
-	}
-	err := applyManifestFile(manifest)
-	ExpectWithOffset(2, err).NotTo(HaveOccurred())
-	patchCmd := exec.Command("kubectl", "patch", "falcondeployment",
-		falconDeploymentConfig.metadataName,
-		"--type=merge",
-		"--patch", fmt.Sprintf(`{"spec":{"falconSecret":{"namespace":%q,"secretName":%q}}}`,
-			falconSecretNamespace, falconSecretName),
-	)
-	_, err = utils.Run(patchCmd)
-	ExpectWithOffset(2, err).NotTo(HaveOccurred())
 }
 
 // validateDefaultValues checks that CRD schema defaults are applied correctly

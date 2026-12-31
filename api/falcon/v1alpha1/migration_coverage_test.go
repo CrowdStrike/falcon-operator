@@ -333,6 +333,12 @@ func TestMigrationScriptFieldCoverage(t *testing.T) {
 			typ:    reflect.TypeFor[falconv1alpha1.FalconClusterGuardFalconOverrides](),
 			fields: []string{"apd", "aph", "app", "billing", "provisioning_token", "tags", "trace"},
 		},
+		// falconClusterGuard.falcon is merged key by key from the legacy falcon sections.
+		{
+			name:   "FalconClusterGuardFalconSensor",
+			typ:    reflect.TypeFor[falconv1alpha1.FalconClusterGuardFalconSensor](),
+			fields: []string{"apd", "aph", "app", "billing", "cid", "provisioning_token", "tags", "trace"},
+		},
 		{
 			name:   "FalconClusterGuardRegistrySpec",
 			typ:    reflect.TypeFor[falconv1alpha1.FalconClusterGuardRegistrySpec](),

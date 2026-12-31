@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
 )
 
 func MakeSensorEnvMap(falconSensor falconv1alpha1.FalconSensor) map[string]string {
@@ -44,4 +45,37 @@ func MakeSensorEnvMap(falconSensor falconv1alpha1.FalconSensor) map[string]strin
 	}
 
 	return sensorConfig
+}
+
+// sensitiveEnvKeys are the sensor environment variables that carry credentials.
+var sensitiveEnvKeys = []string{
+	"FALCONCTL_OPT_PROVISIONING_TOKEN",
+	"AGENT_CLIENT_ID",
+	"AGENT_CLIENT_SECRET",
+}
+
+// SplitSensitiveEnv removes the sensitive keys from data and returns them as Secret data.
+func SplitSensitiveEnv(data map[string]string) map[string][]byte {
+	sensitive := map[string][]byte{}
+	for _, k := range sensitiveEnvKeys {
+		if v, ok := data[k]; ok {
+			sensitive[k] = []byte(v)
+			delete(data, k)
+		}
+	}
+	return sensitive
+}
+
+// SensitiveSecretName returns the name of the Secret holding the sensitive keys split from the ConfigMap configMapName.
+func SensitiveSecretName(configMapName string) string {
+	return configMapName + "-secret"
+}
+
+// SecretEnvFrom returns an envFrom source that loads the Secret secretName.
+func SecretEnvFrom(secretName string) corev1.EnvFromSource {
+	return corev1.EnvFromSource{
+		SecretRef: &corev1.SecretEnvSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
+		},
+	}
 }

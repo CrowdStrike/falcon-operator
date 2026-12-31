@@ -38,6 +38,13 @@ const (
 	ReasonDiscovered              string = "Discovered"
 	ReasonConflict                string = "Conflict"
 	ReasonCertManagerNotInstalled string = "CertManagerNotInstalled"
+
+	// ReasonFalconSecretNotFound means the falconSecret Secret does not exist.
+	ReasonFalconSecretNotFound string = "FalconSecretNotFound"
+	// ReasonFalconSecretInvalid means the falconSecret Secret lacks a key the workload needs.
+	ReasonFalconSecretInvalid string = "FalconSecretInvalid"
+	// ReasonSecretConflict means a Secret the operator does not manage already has the name of the one it creates.
+	ReasonSecretConflict string = "SecretConflict"
 )
 
 // FalconCRStatus defines the observed state common to all Falcon custom resources.

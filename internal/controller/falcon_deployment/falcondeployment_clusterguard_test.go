@@ -4,6 +4,7 @@ import (
 	"context"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
+	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -12,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -132,6 +134,40 @@ var _ = Describe("FalconDeployment FalconClusterGuard ownership", func() {
 		Expect(fcg.Spec.InstallNamespace).To(Equal("falcon-clusterguard"))
 		Expect(meta.IsStatusConditionTrue(fd.Status.Conditions, clusterGuardReadyCondition)).To(BeTrue())
 		expectSuccess(fd)
+	})
+
+	// The FalconDeployment, not the FalconClusterGuard it controls, warns about inline credentials.
+	It("passes inline credentials to the FalconClusterGuard and warns about them on the FalconDeployment", func() {
+		recorder := events.NewFakeRecorder(10)
+		reconciler.Recorder = recorder
+
+		fd := newFalconDeployment("fd-inline-creds", true)
+		fd.Spec.FalconAPI = &falconv1alpha1.FalconDeploymentFalconAPI{
+			CloudRegion: "us-2", ClientId: "inline-client-id-value", ClientSecret: "inline-client-secret-value",
+			CID: ptr.To("11111111111111111111111111111111-11"),
+		}
+		fd.Spec.FalconClusterGuard.Falcon.PToken = "0000ffff"
+		Expect(k8sClient.Update(ctx, fd)).To(Succeed())
+
+		fd = reconcileFD(fd)
+		expectSuccess(fd)
+
+		fcg := &falconv1alpha1.FalconClusterGuard{}
+		Expect(k8sClient.Get(ctx, clusterGuardKey, fcg)).To(Succeed())
+		Expect(fcg.Spec.FalconAPI).NotTo(BeNil())
+		Expect(fcg.Spec.FalconAPI.CloudRegion).To(Equal("us-2"))
+		Expect(fcg.Spec.FalconAPI.ClientId).To(Equal("inline-client-id-value"))
+		Expect(fcg.Spec.FalconAPI.ClientSecret).To(Equal("inline-client-secret-value"))
+		Expect(fcg.Spec.FalconAPI.CID).To(HaveValue(Equal("11111111111111111111111111111111-11")))
+		Expect(fcg.Spec.Falcon.PToken).To(Equal("0000ffff"))
+
+		Expect(recorder.Events).To(HaveLen(1))
+		event := <-recorder.Events
+		Expect(event).To(ContainSubstring(k8sutils.DeprecatedInlineValueReason))
+		Expect(event).To(ContainSubstring("spec.falcon_api.client_secret"))
+		Expect(event).To(ContainSubstring("spec.falconClusterGuard.falcon.provisioning_token"))
+		Expect(event).NotTo(ContainSubstring("inline-client-secret-value"))
+		Expect(event).NotTo(ContainSubstring("0000ffff"))
 	})
 
 	It("updates the FalconClusterGuard it controls", func() {

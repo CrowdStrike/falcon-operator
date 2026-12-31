@@ -33,7 +33,7 @@ func controlledBy(t *testing.T, c client.Client, owner client.Object) []string {
 func controlledObjects(t *testing.T, c client.Client, owner client.Object) []client.Object {
 	t.Helper()
 	lists := []client.ObjectList{
-		&appsv1.DaemonSetList{}, &corev1.ConfigMapList{}, &corev1.ServiceAccountList{}, &corev1.ServiceList{},
+		&appsv1.DaemonSetList{}, &corev1.ConfigMapList{}, &corev1.SecretList{}, &corev1.ServiceAccountList{}, &corev1.ServiceList{},
 		&rbacv1.ClusterRoleBindingList{}, &schedulingv1.PriorityClassList{},
 	}
 	var objs []client.Object
