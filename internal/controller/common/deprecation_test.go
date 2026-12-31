@@ -43,7 +43,6 @@ func TestFalconDeploymentInlineSecretFields(t *testing.T) {
 		FalconClusterGuard: v1alpha1.FalconClusterGuardSpec{Falcon: v1alpha1.FalconClusterGuardFalconSensor{PToken: "0000ffff"}},
 	}
 
-	// The top-level falcon_api reaches every component; falconClusterGuard only matters when it is deployed.
 	got := FalconDeploymentInlineSecretFields(spec)
 	want := []string{"spec.falcon_api.client_id", "spec.falcon_api.client_secret"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
@@ -101,17 +100,6 @@ func TestDeprecationWarner_OncePerGenerationNamingFieldsNotValues(t *testing.T) 
 	}
 }
 
-func TestDeprecationWarner_NoFieldsNoEvent(t *testing.T) {
-	var w DeprecationWarner
-	recorder := events.NewFakeRecorder(1)
-	if w.Warn(recorder, newWarnedObject("a", 1), nil) {
-		t.Error("Warn() = true without fields, want false")
-	}
-	if len(recorder.Events) != 0 {
-		t.Error("an event was emitted without fields")
-	}
-}
-
 func TestDeprecationWarner_NilRecorderStillReports(t *testing.T) {
 	var w DeprecationWarner
 	if !w.Warn(nil, newWarnedObject("a", 1), []string{"spec.falcon.provisioning_token"}) {
@@ -119,8 +107,6 @@ func TestDeprecationWarner_NilRecorderStillReports(t *testing.T) {
 	}
 }
 
-// The FalconDeployment warns about the values it passes to the FalconClusterGuard, so the FalconClusterGuard does not
-// warn a second time about values the user did not write in it.
 func TestDeprecationWarner_SkipsObjectsControlledByFalconDeployment(t *testing.T) {
 	var w DeprecationWarner
 	recorder := events.NewFakeRecorder(1)

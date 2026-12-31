@@ -7,11 +7,8 @@ import (
 // EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
 // NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
 
-// FalconDeploymentFalconAPI configures how your local Falcon operator reaches the CrowdStrike Falcon platform for every
-// component the FalconDeployment creates. The API client ID and secret are provided through falconSecret.
-//
-// It has the fields of FalconAPI in the same order, so API can convert between them: the components share one value,
-// as they did when the field was a FalconAPI.
+// FalconDeploymentFalconAPI is FalconAPI with the client ID and secret hidden from the console. It has the fields of
+// FalconAPI in the same order, so API can convert between them.
 type FalconDeploymentFalconAPI struct {
 	// Cloud Region defines CrowdStrike Falcon Cloud Region to which the operator will connect and register.
 	// +kubebuilder:validation:Enum=autodiscover;us-1;us-2;us-3;eu-1;us-gov-1;us-gov-2
@@ -34,7 +31,7 @@ type FalconDeploymentFalconAPI struct {
 	HostOverride string `json:"-"`
 }
 
-// API returns fa as the FalconAPI the components read, sharing its memory, or nil when fa is nil.
+// API returns fa as a FalconAPI, sharing its memory.
 func (fa *FalconDeploymentFalconAPI) API() *FalconAPI {
 	return (*FalconAPI)(fa)
 }

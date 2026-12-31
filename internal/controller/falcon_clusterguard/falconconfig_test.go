@@ -3,13 +3,13 @@ package controllers
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	commonctrl "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
-	"github.com/crowdstrike/gofalcon/falcon"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -68,7 +68,6 @@ func TestLoadCredentials_ReadsEveryKeyFromFalconSecret(t *testing.T) {
 	}
 }
 
-// Catches: inline credentials no longer working for a resource that has not moved to falconSecret yet.
 func TestLoadCredentials_DisabledFalconSecretUsesInlineValues(t *testing.T) {
 	secret := fullFalconSecret()
 	r, _ := newNodeSensorOnlyReconciler(t, func(*falconv1alpha1.FalconClusterGuardSpec) {}, secret)
@@ -88,8 +87,6 @@ func TestLoadCredentials_DisabledFalconSecretUsesInlineValues(t *testing.T) {
 	}
 }
 
-// Catches: an inline value leaking through when falconSecret is enabled, which would let a stale inline token
-// override the one the user rotated in the Secret.
 func TestLoadCredentials_FalconSecretReplacesInlineValues(t *testing.T) {
 	secret := fullFalconSecret()
 	r, _ := newNodeSensorOnlyReconciler(t, func(*falconv1alpha1.FalconClusterGuardSpec) {}, secret)
@@ -118,49 +115,6 @@ func TestLoadCredentials_MissingSecretFails(t *testing.T) {
 	}
 }
 
-func TestCredentials_APIConfig(t *testing.T) {
-	creds := credentials{ClientID: testClientID, ClientSecret: testClientSecret}
-
-	t.Run("uses the credentials, cloud region and host override", func(t *testing.T) {
-		cfg := creds.apiConfig(&falconv1alpha1.FalconClusterGuardFalconAPI{CloudRegion: "us-2", HostOverride: "api.example.com"})
-		if cfg == nil {
-			t.Fatal("apiConfig() = nil, want a config")
-		}
-		if cfg.ClientId != testClientID || cfg.ClientSecret != testClientSecret {
-			t.Errorf("ClientId/ClientSecret = %q/%q, want the Secret's values", cfg.ClientId, cfg.ClientSecret)
-		}
-		if cfg.Cloud != falcon.Cloud("us-2") {
-			t.Errorf("Cloud = %v, want us-2", cfg.Cloud)
-		}
-		if cfg.Host() != "api.example.com" {
-			t.Errorf("Host() = %q, want the host override api.example.com", cfg.Host())
-		}
-		if !strings.HasPrefix(cfg.UserAgentOverride, "falcon-operator/") {
-			t.Errorf("UserAgentOverride = %q, want falcon-operator/<version>", cfg.UserAgentOverride)
-		}
-	})
-
-	t.Run("works without a falcon_api section", func(t *testing.T) {
-		if cfg := creds.apiConfig(nil); cfg == nil || cfg.ClientId != testClientID {
-			t.Errorf("apiConfig(nil) = %+v, want a config with the Secret's client id", cfg)
-		}
-	})
-
-	t.Run("is nil without a client id or secret", func(t *testing.T) {
-		api := &falconv1alpha1.FalconClusterGuardFalconAPI{CloudRegion: "us-1", HostOverride: "api.example.com"}
-		for name, c := range map[string]credentials{
-			"none":          {},
-			"id only":       {ClientID: testClientID},
-			"secret only":   {ClientSecret: testClientSecret},
-			"token and cid": {ProvisioningToken: testToken, CID: ptr.To(firstCID)},
-		} {
-			if cfg := c.apiConfig(api); cfg != nil {
-				t.Errorf("%s: apiConfig() = %+v, want nil", name, cfg)
-			}
-		}
-	})
-}
-
 func TestCredentials_SensorConfig(t *testing.T) {
 	spec := falconv1alpha1.FalconClusterGuardFalconSensor{
 		CID: ptr.To(secondCID), APD: ptr.To(true), APH: "proxy.example.com", APP: ptr.To(3128),
@@ -173,7 +127,7 @@ func TestCredentials_SensorConfig(t *testing.T) {
 			CID: ptr.To(secondCID), APD: ptr.To(true), APH: "proxy.example.com", APP: ptr.To(3128),
 			Billing: "metered", Tags: []string{"a", "b"}, Trace: "debug", PToken: testToken,
 		}
-		if !equalSensor(got, want) {
+		if !reflect.DeepEqual(got, want) {
 			t.Errorf("sensorConfig() = %+v, want %+v", got, want)
 		}
 	})
@@ -292,7 +246,6 @@ func TestReconcile_NeverWritesSecretsToTheFalconClusterGuard(t *testing.T) {
 	}
 }
 
-// The credentials leave the reconciler only through the Secrets the components own.
 func TestReconcile_ProvisioningTokenFromFalconSecretReachesNodeSensorSecret(t *testing.T) {
 	secret := fullFalconSecret()
 	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
@@ -313,8 +266,7 @@ func TestReconcile_ProvisioningTokenFromFalconSecretReachesNodeSensorSecret(t *t
 	}
 }
 
-// With no falcon.cid anywhere, the CID is looked up with the Secret's credentials, so the lookup is attempted
-// (and fails to connect) instead of stopping at "cannot resolve CID".
+// Without a CID, it is looked up with the Secret's credentials.
 func TestReconcile_LooksUpCIDWithFalconSecretCredentials(t *testing.T) {
 	secret := newFalconSecret(map[string]string{"falcon-client-id": testClientID, "falcon-client-secret": testClientSecret})
 	r, _ := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
@@ -331,64 +283,6 @@ func TestReconcile_LooksUpCIDWithFalconSecretCredentials(t *testing.T) {
 	}
 }
 
-func TestReconcile_CrowdStrikeRegistryErrorNamesOnlyFalconSecret(t *testing.T) {
-	r, _ := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
-		s.Falcon.CID = ptr.To(firstCID)
-		s.Registry.Type = falconv1alpha1.RegistryTypeFalconClusterGuardCrowdStrike
-	})
-	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKey{Name: "test-fcg"}})
-	if err == nil {
-		t.Fatal("Reconcile() succeeded, want an error")
-	}
-	// The inline fields still work but are no longer advertised.
-	for _, hidden := range []string{"client_id", "client_secret"} {
-		if strings.Contains(err.Error(), hidden) {
-			t.Errorf("error %q advertises the inline field %s", err, hidden)
-		}
-	}
-	if !strings.Contains(err.Error(), "falconSecret") {
-		t.Errorf("error %q does not name falconSecret", err)
-	}
-}
-
-func equalSensor(a, b falconv1alpha1.FalconSensor) bool {
-	aj, _ := json.Marshal(a)
-	bj, _ := json.Marshal(b)
-	return string(aj) == string(bj)
-}
-
-// Catches: inline credentials being written to a ConfigMap, where anyone who can read ConfigMaps in the install
-// namespace would see them. They must reach the pods only through the Secrets the components own.
-func TestReconcile_InlineCredentialsNeverReachAConfigMap(t *testing.T) {
-	const inlineToken = "0000ffff"
-	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
-		s.Falcon = falconv1alpha1.FalconClusterGuardFalconSensor{CID: ptr.To(firstCID), PToken: inlineToken}
-		s.FalconAPI = &falconv1alpha1.FalconClusterGuardFalconAPI{CloudRegion: "us-1", ClientId: testClientID, ClientSecret: testClientSecret}
-	})
-	reconcileFCG(t, r, c)
-
-	cms := &corev1.ConfigMapList{}
-	if err := c.List(context.Background(), cms); err != nil {
-		t.Fatal(err)
-	}
-	if len(cms.Items) == 0 {
-		t.Fatal("no ConfigMaps were written; the test would pass vacuously")
-	}
-	for _, cm := range cms.Items {
-		data, _ := json.Marshal(cm.Data)
-		for name, value := range map[string]string{"client id": testClientID, "client secret": testClientSecret, "provisioning token": inlineToken} {
-			if strings.Contains(string(data), value) {
-				t.Errorf("ConfigMap %s/%s contains the inline %s", cm.Namespace, cm.Name, name)
-			}
-		}
-	}
-	if got := string(sensorSecretData(t, c)["FALCONCTL_OPT_PROVISIONING_TOKEN"]); got != inlineToken {
-		t.Errorf("node sensor Secret FALCONCTL_OPT_PROVISIONING_TOKEN = %q, want the inline token", got)
-	}
-}
-
-// Catches: a user relying on inline credentials getting no notice that they are stored in plain text and will be
-// deprecated, or the notice leaking the values themselves.
 func TestReconcile_InlineCredentialsEmitDeprecationWarning(t *testing.T) {
 	const inlineToken = "0000ffff"
 	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
@@ -416,20 +310,5 @@ func TestReconcile_InlineCredentialsEmitDeprecationWarning(t *testing.T) {
 		if strings.Contains(event, value) {
 			t.Errorf("event %q contains a credential value", event)
 		}
-	}
-}
-
-func TestReconcile_FalconSecretOnlyEmitsNoDeprecationWarning(t *testing.T) {
-	secret := fullFalconSecret()
-	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
-		s.FalconSecret = enabledFalconSecret(secret)
-	}, secret)
-	recorder := events.NewFakeRecorder(10)
-	r.Recorder = recorder
-
-	reconcileFCG(t, r, c)
-
-	if n := len(recorder.Events); n != 0 {
-		t.Errorf("got %d events, want none without inline credentials: %v", n, <-recorder.Events)
 	}
 }

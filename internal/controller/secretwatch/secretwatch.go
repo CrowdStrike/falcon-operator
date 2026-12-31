@@ -1,17 +1,10 @@
-// Package secretwatch reconciles a FalconClusterGuard when the Secret its falconSecret names is written, so that
-// credentials the user rotates reach the operator's copy and, through it, the pods. It watches Secret metadata only,
-// from a cache of its own.
-//
-// The manager cache limits Secrets to those labeled crowdstrike.com/name=secret, and a metadata watch of Secrets would
-// share that selector, so it would never see the Secret a user created. Users are not asked to label their Secrets:
-// this package adds a second, metadata-only informer for all Secrets instead. No Secret data is held in memory, only
-// the name, namespace, labels and resourceVersion.
+// Package secretwatch reconciles a FalconClusterGuard when the Secret its falconSecret names changes, using a
+// metadata-only cache of all Secrets, since the manager cache only holds labeled Secrets.
 package secretwatch
 
 import (
 	"context"
 	"fmt"
-	"time"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -24,16 +17,21 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 )
 
-// MapFunc maps a Secret to the requests of the resources that reference it.
-type MapFunc func(ctx context.Context, secret client.Object) []reconcile.Request
-
-// New returns a cache for all Secrets, added to mgr so it starts and stops with it. It is only for Source: the cache
-// itself is not limited to metadata, and reading a corev1.Secret through it would start an informer holding the data
-// of every Secret in the cluster. Source watches PartialObjectMetadata, which controller-runtime lists and watches
-// through the metadata API, so the data of a Secret is never sent to the operator.
+// New returns a cache of all Secrets, added to mgr. Use it only through Source: a typed Secret read would cache every
+// Secret's data. Annotations are dropped because kubectl's last-applied-configuration holds a Secret's data.
 func New(mgr manager.Manager) (cache.Cache, error) {
-	resync := 10 * time.Hour
-	c, err := cache.New(mgr.GetConfig(), cache.Options{Scheme: mgr.GetScheme(), Mapper: mgr.GetRESTMapper(), SyncPeriod: &resync})
+	c, err := cache.New(mgr.GetConfig(), cache.Options{
+		Scheme: mgr.GetScheme(),
+		Mapper: mgr.GetRESTMapper(),
+		DefaultTransform: func(obj any) (any, error) {
+			if m, ok := obj.(metav1.Object); ok {
+				m.SetAnnotations(nil)
+				m.SetManagedFields(nil)
+			}
+			return obj, nil
+		},
+		ReaderFailOnMissingInformer: true,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("creating the Secret metadata cache: %w", err)
 	}
@@ -43,43 +41,27 @@ func New(mgr manager.Manager) (cache.Cache, error) {
 	return c, nil
 }
 
-// Source returns a watch of Secret metadata from c that enqueues the requests mapFn returns. It is for
-// controller-runtime's Controller.Watch or builder.WatchesRawSource.
-func Source(c cache.Cache, mapFn MapFunc) source.Source {
+// Source returns a watch of Secret metadata from c that enqueues the requests mapFn returns.
+func Source(c cache.Cache, mapFn handler.MapFunc) source.Source {
 	obj := &metav1.PartialObjectMetadata{}
 	obj.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Secret"))
-	return source.Kind(c, client.Object(obj), handler.TypedEnqueueRequestsFromMapFunc[client.Object, reconcile.Request](
-		handler.MapFunc(mapFn)))
-}
-
-// matches reports whether secret is the one fs names.
-func matches(fs falconv1alpha1.FalconSecret, secret client.Object) bool {
-	return fs.Enabled && fs.SecretName == secret.GetName() && fs.Namespace == secret.GetNamespace()
-}
-
-// spec returns the falconSecret of an item of a list.
-type spec func(i int) (falconv1alpha1.FalconSecret, client.Object)
-
-func mapList(ctx context.Context, c client.Client, list client.ObjectList, count func() int, at spec, secret client.Object) []reconcile.Request {
-	if err := c.List(ctx, list); err != nil {
-		return nil
-	}
-	var reqs []reconcile.Request
-	for i := 0; i < count(); i++ {
-		fs, obj := at(i)
-		if matches(fs, secret) {
-			reqs = append(reqs, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(obj)})
-		}
-	}
-	return reqs
+	return source.Kind(c, client.Object(obj), handler.EnqueueRequestsFromMapFunc(mapFn))
 }
 
 // ClusterGuards maps a Secret to the FalconClusterGuards whose falconSecret names it.
-func ClusterGuards(c client.Client) MapFunc {
+func ClusterGuards(c client.Client) handler.MapFunc {
 	return func(ctx context.Context, secret client.Object) []reconcile.Request {
-		l := &falconv1alpha1.FalconClusterGuardList{}
-		return mapList(ctx, c, l, func() int { return len(l.Items) }, func(i int) (falconv1alpha1.FalconSecret, client.Object) {
-			return l.Items[i].Spec.FalconSecret, &l.Items[i]
-		}, secret)
+		var list falconv1alpha1.FalconClusterGuardList
+		if err := c.List(ctx, &list); err != nil {
+			return nil
+		}
+		var reqs []reconcile.Request
+		for i := range list.Items {
+			fs := list.Items[i].Spec.FalconSecret
+			if fs.Enabled && fs.SecretName == secret.GetName() && fs.Namespace == secret.GetNamespace() {
+				reqs = append(reqs, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
+			}
+		}
+		return reqs
 	}
 }

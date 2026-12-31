@@ -47,16 +47,14 @@ func MakeSensorEnvMap(falconSensor falconv1alpha1.FalconSensor) map[string]strin
 	return sensorConfig
 }
 
-// sensitiveEnvKeys are the sensor environment variables that carry credentials. They are kept out of the sensor
-// ConfigMaps and written to a Secret that the workloads load alongside them.
+// sensitiveEnvKeys are the sensor environment variables that carry credentials.
 var sensitiveEnvKeys = []string{
 	"FALCONCTL_OPT_PROVISIONING_TOKEN",
 	"AGENT_CLIENT_ID",
 	"AGENT_CLIENT_SECRET",
 }
 
-// SplitSensitiveEnv removes the sensitive keys from data and returns them as Secret data. The returned map is never
-// nil, so a Secret built from it compares equal to an existing empty Secret.
+// SplitSensitiveEnv removes the sensitive keys from data and returns them as Secret data.
 func SplitSensitiveEnv(data map[string]string) map[string][]byte {
 	sensitive := map[string][]byte{}
 	for _, k := range sensitiveEnvKeys {
@@ -73,14 +71,7 @@ func SensitiveSecretName(configMapName string) string {
 	return configMapName + "-secret"
 }
 
-// SensitiveEnvFrom returns the envFrom source that loads the sensitive keys split from the ConfigMap configMapName. It
-// is required, like the ConfigMap source, so a missing Secret blocks the pod rather than starting the sensor without
-// its credentials.
-func SensitiveEnvFrom(configMapName string) corev1.EnvFromSource {
-	return SecretEnvFrom(SensitiveSecretName(configMapName))
-}
-
-// SecretEnvFrom is SensitiveEnvFrom for the Secret secretName.
+// SecretEnvFrom returns an envFrom source that loads the Secret secretName.
 func SecretEnvFrom(secretName string) corev1.EnvFromSource {
 	return corev1.EnvFromSource{
 		SecretRef: &corev1.SecretEnvSource{

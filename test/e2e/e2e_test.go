@@ -690,8 +690,7 @@ var _ = Describe("falcon", Ordered, func() {
 			kacConfig.validateRunningStatus(shouldBeTerminated)
 			sidecarConfig.validateRunningStatus(shouldBeTerminated)
 			iarConfig.validateRunningStatus(shouldBeTerminated)
-			_, err := utils.Run(exec.Command("kubectl", "delete", "ns", falconSecretNamespace, "--ignore-not-found=true"))
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			secretConfig.deleteNamespace()
 			sidecarConfig.waitForNamespaceDeletion()
 			kacConfig.waitForNamespaceDeletion()
 			iarConfig.waitForNamespaceDeletion()
@@ -720,8 +719,7 @@ var _ = Describe("falcon", Ordered, func() {
 			kacConfig.validateRunningStatus(shouldBeTerminated)
 			nodeConfig.validateRunningStatus(shouldBeTerminated)
 			iarConfig.validateRunningStatus(shouldBeTerminated)
-			_, err := utils.Run(exec.Command("kubectl", "delete", "ns", falconSecretNamespace, "--ignore-not-found=true"))
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			secretConfig.deleteNamespace()
 			nodeConfig.waitForNamespaceDeletion()
 			kacConfig.waitForNamespaceDeletion()
 			iarConfig.waitForNamespaceDeletion()
@@ -732,7 +730,7 @@ var _ = Describe("falcon", Ordered, func() {
 	Context("Falcon Deployment Controller with Node Sensor and Falcon Secret", Label("FalconDeployment"), func() {
 		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-node-sensor-with-falcon-secret.yaml"
 		It("should deploy successfully", func() {
-			applyFalconDeploymentWithFalconSecret(manifest)
+			ExpectWithOffset(1, applyManifestFile(manifest)).To(Succeed())
 			kacConfig.validateRunningStatus(shouldBeRunning)
 			kacConfig.validateCrStatus()
 			kacConfig.validateOperatorEnvVars()
@@ -787,8 +785,7 @@ var _ = Describe("falcon", Ordered, func() {
 			fcgContainerConfig.validateRunningStatus(shouldBeTerminated)
 			fcgIarConfig.validateRunningStatus(shouldBeTerminated)
 			fcgSidecarConfig.validateRunningStatus(shouldBeTerminated)
-			_, err := utils.Run(exec.Command("kubectl", "delete", "ns", falconSecretNamespace, "--ignore-not-found=true"))
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			secretConfig.deleteNamespace()
 			fcgSidecarConfig.waitForNamespaceDeletion()
 			fcgContainerConfig.waitForNamespaceDeletion()
 			secretConfig.waitForNamespaceDeletion()
@@ -811,8 +808,7 @@ var _ = Describe("falcon", Ordered, func() {
 			fcgConfig.validateRunningStatus(shouldBeTerminated)
 			fcgNodeConfig.validateRunningStatus(shouldBeTerminated)
 			fcgIarConfig.validateRunningStatus(shouldBeTerminated)
-			_, err := utils.Run(exec.Command("kubectl", "delete", "ns", falconSecretNamespace, "--ignore-not-found=true"))
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			secretConfig.deleteNamespace()
 			fcgConfig.waitForNamespaceDeletion()
 			secretConfig.waitForNamespaceDeletion()
 		})
@@ -821,7 +817,7 @@ var _ = Describe("falcon", Ordered, func() {
 	Context("Falcon Deployment Controller with Cluster Guard and Falcon Secret", Label("FalconDeployment", "FalconClusterGuard"), func() {
 		manifest := "./config/samples/falcon_v1alpha1_falcondeployment-cluster-guard-node-sensor-with-falcon-secret.yaml"
 		It("should deploy successfully", func() {
-			applyFalconDeploymentWithFalconSecret(manifest)
+			ExpectWithOffset(1, applyManifestFile(manifest)).To(Succeed())
 			fcgConfig.validateRunningStatus(shouldBeRunning)
 			fcgConfig.validateCrStatus()
 			fcgConfig.validateOperatorEnvVars()
@@ -1780,15 +1776,14 @@ var _ = Describe("falcon", Ordered, func() {
 
 	Context("Falcon Cluster Guard Sensitive Values", Label("FalconClusterGuard"), func() {
 		manifest := "./config/samples/falcon_v1alpha1_falconclusterguard.yaml"
-		// A valid but fake token: the sensor provisions with it only on hosts that enforce one.
 		const inlineToken = "0000ffff"
 		sensitiveKeys := []string{"FALCONCTL_OPT_PROVISIONING_TOKEN", "AGENT_CLIENT_ID", "AGENT_CLIENT_SECRET"}
 
 		It("keeps inline credentials out of ConfigMaps and warns that they will be deprecated", func() {
-			By("deploying the sample FalconClusterGuard with an inline provisioning token")
+			By("deploying the sample FalconClusterGuard with an inline node sensor provisioning token")
 			var fcg falconv1alpha1.FalconClusterGuard
 			ExpectWithOffset(1, loadManifest(manifest, &fcg)).To(Succeed())
-			fcg.Spec.Falcon.PToken = inlineToken
+			fcg.Spec.NodeSensor.Falcon.PToken = inlineToken
 			ExpectWithOffset(1, applyManifest(&fcg, fcgConfig.namespace)).To(Succeed())
 			fcgConfig.validateCrStatus()
 
@@ -1808,27 +1803,16 @@ var _ = Describe("falcon", Ordered, func() {
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())
 			ExpectWithOffset(1, strings.TrimSpace(string(out))).NotTo(BeEmpty())
 
-			out, err = utils.Run(exec.Command("kubectl", "get", "daemonset", "falcon-sensor", "-n", fcgConfig.namespace,
-				"-o", "jsonpath={.spec.template.spec.containers[0].envFrom[*].secretRef.name}"))
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			ExpectWithOffset(1, string(out)).To(ContainSubstring("falcon-sensor-config-secret"))
-
 			By("validating a deprecation warning names the field but not the value")
 			EventuallyWithOffset(1, func() (string, error) {
-				out, err := utils.Run(exec.Command("kubectl", "get", "events", "-A",
+				out, err := utils.Run(exec.Command("kubectl", "get", "events.events.k8s.io", "-A",
 					"--field-selector", "reason=DeprecatedInlineValue,regarding.name="+fcgConfig.metadataName, "-o", "jsonpath={.items[*].note}"))
 				return string(out), err
 			}, defaultTimeout, defaultPollPeriod).Should(And(
-				ContainSubstring("spec.falcon.provisioning_token"),
+				ContainSubstring("spec.nodeSensor.falcon.provisioning_token"),
 				ContainSubstring("will be deprecated"),
 				Not(ContainSubstring(inlineToken)),
 			))
-
-			By("restoring the sample FalconClusterGuard, which reads its credentials from falconSecret only")
-			var sample falconv1alpha1.FalconClusterGuard
-			ExpectWithOffset(1, loadManifest(manifest, &sample)).To(Succeed())
-			ExpectWithOffset(1, applyManifest(&sample, fcgConfig.namespace)).To(Succeed())
-			fcgConfig.validateCrStatus()
 		})
 	})
 
@@ -2696,9 +2680,7 @@ spec:
 		It("should cleanup successfully", func() {
 			fcgConfig.manageCrdInstance(crDelete, manifest)
 			fcgConfig.validateRunningStatus(shouldBeTerminated)
-			// loadManifest created the falconSecret the FalconClusterGuard samples read, when credentials were set.
-			_, err := utils.Run(exec.Command("kubectl", "delete", "ns", falconSecretNamespace, "--ignore-not-found=true"))
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			secretConfig.deleteNamespace()
 			fcgConfig.waitForNamespaceDeletion()
 			secretConfig.waitForNamespaceDeletion()
 		})

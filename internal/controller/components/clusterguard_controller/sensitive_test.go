@@ -8,7 +8,6 @@ import (
 
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -73,7 +72,6 @@ func TestReconcile_CreatesSecretWithoutSensitiveData(t *testing.T) {
 	if _, err := a.Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile() error: %v", err)
 	}
-	// The Deployment always loads the Secret, so it must exist even with nothing sensitive configured.
 	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); err != nil {
 		t.Errorf("expected Secret %s to exist: %v", sensitiveSecretKey.Name, err)
 	}
@@ -107,8 +105,7 @@ func TestReconcile_ContainersLoadSecret(t *testing.T) {
 	}
 }
 
-// TestReconcile_SecretChangeRollsPods checks that a provisioning token change, which leaves the ConfigMap unchanged,
-// still changes the pod template so the Deployment rolls out the new token.
+// A provisioning token change rolls the pods.
 func TestReconcile_SecretChangeRollsPods(t *testing.T) {
 	ctx := context.Background()
 	r, _, a := newTestController(t)
@@ -130,8 +127,7 @@ func TestReconcile_SecretChangeRollsPods(t *testing.T) {
 	}
 }
 
-// TestConfigChecksum_DoesNotHashSensitiveData checks the checksum follows the Secret's resourceVersion rather than its
-// data: a short token hashed into a pod annotation could be brute-forced by anyone who can read the Deployment.
+// The checksum follows the Secret resourceVersion, not its data.
 func TestConfigChecksum_DoesNotHashSensitiveData(t *testing.T) {
 	_, _, a := newTestController(t)
 	a.cfg.Falcon.PToken = testProvisioningToken
@@ -148,8 +144,7 @@ func TestConfigChecksum_DoesNotHashSensitiveData(t *testing.T) {
 	}
 }
 
-// TestReconcile_AddsSecretRefToExistingDeployment covers a Deployment created before the Secret existed: its containers
-// have no secretRef and the checksum is unchanged, so only the envFrom drift check can add it.
+// envFrom drift adds the secretRef.
 func TestReconcile_AddsSecretRefToExistingDeployment(t *testing.T) {
 	ctx := context.Background()
 	r, _, a := newTestController(t)
@@ -194,28 +189,7 @@ func TestReconcileDeploymentDoesNotUpdateWhenEnvFromUnchanged(t *testing.T) {
 	}
 }
 
-func TestCleanup_DeletesSensitiveSecret(t *testing.T) {
-	ctx := context.Background()
-	r, _, a := newTestController(t)
-	a.cfg.Falcon.PToken = testProvisioningToken
-	if _, err := a.Reconcile(ctx); err != nil {
-		t.Fatalf("Reconcile() error: %v", err)
-	}
-	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); err != nil {
-		t.Fatalf("expected Secret %s after Reconcile: %v", sensitiveSecretKey.Name, err)
-	}
-
-	if err := a.Cleanup(ctx); err != nil {
-		t.Fatalf("Cleanup() error: %v", err)
-	}
-	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); !apierrors.IsNotFound(err) {
-		t.Errorf("expected Secret %s to be deleted, got %v", sensitiveSecretKey.Name, err)
-	}
-}
-
-// TestReconcile_KeepsProvisioningTokenInConfigMapWhenSecretWriteFails covers an upgrade from an operator that kept the
-// provisioning token in the ConfigMap. Until the Secret is written, pods started from the old template only find it in
-// the ConfigMap, so a failed Secret write must leave it there.
+// The token stays in the ConfigMap until the Secret is written.
 func TestReconcile_KeepsProvisioningTokenInConfigMapWhenSecretWriteFails(t *testing.T) {
 	ctx := context.Background()
 	r, _, a := newTestController(t)
@@ -224,7 +198,7 @@ func TestReconcile_KeepsProvisioningTokenInConfigMapWhenSecretWriteFails(t *test
 		t.Fatalf("Reconcile() error: %v", err)
 	}
 
-	// Rewind to what an older operator left behind: the provisioning token in the ConfigMap and no Secret.
+	// Token in the ConfigMap, no Secret.
 	cmKey := types.NamespacedName{Name: pkgcommon.ClusterGuardControllerConfigMapName, Namespace: testNamespace}
 	cm := &corev1.ConfigMap{}
 	if err := r.Get(ctx, cmKey, cm); err != nil {

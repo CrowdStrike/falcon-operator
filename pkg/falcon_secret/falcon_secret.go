@@ -6,20 +6,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// Keys of the user's falconSecret Secret.
-const (
-	ClientIDKey          = "falcon-client-id"
-	ClientSecretKey      = "falcon-client-secret"
-	CIDKey               = "falcon-cid"
-	ProvisioningTokenKey = "falcon-provisioning-token"
-)
-
 func GetFalconCredsFromSecret(secret *corev1.Secret) (clientId, clientSecret string) {
-	if clientIdFromSecret, exists := secret.Data[ClientIDKey]; exists {
+	if clientIdFromSecret, exists := secret.Data["falcon-client-id"]; exists {
 		clientId = strings.TrimSpace(string(clientIdFromSecret))
 	}
 
-	if clientSecretFromSecret, exists := secret.Data[ClientSecretKey]; exists {
+	if clientSecretFromSecret, exists := secret.Data["falcon-client-secret"]; exists {
 		clientSecret = strings.TrimSpace(string(clientSecretFromSecret))
 	}
 
@@ -27,7 +19,7 @@ func GetFalconCredsFromSecret(secret *corev1.Secret) (clientId, clientSecret str
 }
 
 func GetFalconCIDFromSecret(secret *corev1.Secret) (cid *string) {
-	if cidFromSecret, exists := secret.Data[CIDKey]; exists {
+	if cidFromSecret, exists := secret.Data["falcon-cid"]; exists {
 		trimmedCID := strings.TrimSpace(string(cidFromSecret))
 		if trimmedCID == "" {
 			return nil
@@ -39,7 +31,7 @@ func GetFalconCIDFromSecret(secret *corev1.Secret) (cid *string) {
 }
 
 func GetFalconProvisioningTokenFromSecret(secret *corev1.Secret) (provisioningToken string) {
-	if provisioningTokenFromSecret, exists := secret.Data[ProvisioningTokenKey]; exists {
+	if provisioningTokenFromSecret, exists := secret.Data["falcon-provisioning-token"]; exists {
 		provisioningToken = strings.TrimSpace(string(provisioningTokenFromSecret))
 	}
 

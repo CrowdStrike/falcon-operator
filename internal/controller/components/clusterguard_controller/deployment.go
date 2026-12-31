@@ -441,7 +441,7 @@ func (a *ClusterGuardController) controllerEnvFrom() []corev1.EnvFromSource {
 				LocalObjectReference: corev1.LocalObjectReference{Name: pkgcommon.ClusterGuardControllerConfigMapName},
 			},
 		},
-		pkgcommon.SensitiveEnvFrom(pkgcommon.ClusterGuardControllerConfigMapName),
+		pkgcommon.SecretEnvFrom(pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardControllerConfigMapName)),
 	}
 }
 

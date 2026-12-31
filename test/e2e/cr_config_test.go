@@ -179,7 +179,7 @@ func (cr crConfig) validateCrStatus() {
 
 func (cr crConfig) deleteNamespace() {
 	By(fmt.Sprintf("deleting namespace %s", cr.namespace))
-	deleteCmd := exec.Command("kubectl", "delete", "ns", cr.namespace)
+	deleteCmd := exec.Command("kubectl", "delete", "ns", cr.namespace, "--ignore-not-found=true")
 	_, err := utils.Run(deleteCmd)
 	ExpectWithOffset(2, err).NotTo(HaveOccurred())
 }

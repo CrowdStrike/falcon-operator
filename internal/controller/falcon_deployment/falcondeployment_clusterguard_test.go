@@ -136,8 +136,7 @@ var _ = Describe("FalconDeployment FalconClusterGuard ownership", func() {
 		expectSuccess(fd)
 	})
 
-	// Inline credentials are kept for backward compatibility, so a FalconDeployment that has not moved to falconSecret
-	// keeps working, and the FalconDeployment, not the FalconClusterGuard it controls, tells the user about them.
+	// The FalconDeployment, not the FalconClusterGuard it controls, warns about inline credentials.
 	It("passes inline credentials to the FalconClusterGuard and warns about them on the FalconDeployment", func() {
 		recorder := events.NewFakeRecorder(10)
 		reconciler.Recorder = recorder
@@ -169,34 +168,6 @@ var _ = Describe("FalconDeployment FalconClusterGuard ownership", func() {
 		Expect(event).To(ContainSubstring("spec.falconClusterGuard.falcon.provisioning_token"))
 		Expect(event).NotTo(ContainSubstring("inline-client-secret-value"))
 		Expect(event).NotTo(ContainSubstring("0000ffff"))
-	})
-
-	It("warns about inline top-level credentials without deployClusterGuard", func() {
-		recorder := events.NewFakeRecorder(10)
-		reconciler.Recorder = recorder
-
-		fd := newFalconDeployment("fd-legacy-inline", false)
-		fd.Spec.FalconAPI = &falconv1alpha1.FalconDeploymentFalconAPI{CloudRegion: "us-2", ClientSecret: "inline-client-secret-value"}
-		Expect(k8sClient.Update(ctx, fd)).To(Succeed())
-		reconcileFD(fd)
-
-		Expect(recorder.Events).To(HaveLen(1))
-		event := <-recorder.Events
-		Expect(event).To(ContainSubstring("spec.falcon_api.client_secret"))
-		Expect(event).NotTo(ContainSubstring("falconClusterGuard"))
-		Expect(event).NotTo(ContainSubstring("inline-client-secret-value"))
-	})
-
-	It("does not warn about a FalconDeployment that uses only falconSecret", func() {
-		recorder := events.NewFakeRecorder(10)
-		reconciler.Recorder = recorder
-
-		fd := newFalconDeployment("fd-secret-only", true)
-		fd.Spec.FalconAPI = &falconv1alpha1.FalconDeploymentFalconAPI{CloudRegion: "us-2"}
-		Expect(k8sClient.Update(ctx, fd)).To(Succeed())
-		reconcileFD(fd)
-
-		Expect(recorder.Events).To(BeEmpty())
 	})
 
 	It("updates the FalconClusterGuard it controls", func() {

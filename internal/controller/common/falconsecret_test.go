@@ -32,17 +32,15 @@ func userSecret(ns string, data map[string][]byte) *corev1.Secret {
 	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "falcon-secret", Namespace: ns}, Data: data}
 }
 
-// The operator copies the values into a Secret it manages, so the user's Secret may be in any namespace.
 func TestCheckFalconSecret_AcceptsAnyNamespace(t *testing.T) {
 	c := falconSecretTestClient(t, userSecret("falcon-secrets", map[string][]byte{"falcon-client-id": []byte("id")}))
 	spec := userSpec
 	spec.Namespace = "falcon-secrets"
 
-	version, problem, err := CheckFalconSecret(context.Background(), c, c, spec, "falcon-client-id")
+	problem, err := CheckFalconSecret(context.Background(), c, c, spec, "falcon-client-id")
 
 	require.NoError(t, err)
 	assert.Nil(t, problem)
-	assert.NotEmpty(t, version)
 }
 
 func TestAsFalconSecretProblem(t *testing.T) {
@@ -57,7 +55,7 @@ var userSpec = falconv1alpha1.FalconSecret{Enabled: true, Namespace: "falcon-sys
 func TestCheckFalconSecret_MissingSecret(t *testing.T) {
 	c := falconSecretTestClient(t)
 
-	_, problem, err := CheckFalconSecret(context.Background(), c, c, userSpec)
+	problem, err := CheckFalconSecret(context.Background(), c, c, userSpec)
 
 	require.NoError(t, err)
 	require.NotNil(t, problem)
@@ -68,7 +66,7 @@ func TestCheckFalconSecret_MissingSecret(t *testing.T) {
 func TestCheckFalconSecret_MissingRequiredKeyNamesKeyNotValue(t *testing.T) {
 	c := falconSecretTestClient(t, userSecret("falcon-system", map[string][]byte{"falcon-client-id": []byte("super-value")}))
 
-	_, problem, err := CheckFalconSecret(context.Background(), c, c, userSpec, "falcon-client-id", "falcon-client-secret")
+	problem, err := CheckFalconSecret(context.Background(), c, c, userSpec, "falcon-client-id", "falcon-client-secret")
 
 	require.NoError(t, err)
 	require.NotNil(t, problem)
@@ -81,32 +79,12 @@ func TestCheckFalconSecret_MissingRequiredKeyNamesKeyNotValue(t *testing.T) {
 func TestCheckFalconSecret_BlankRequiredKeyIsMissing(t *testing.T) {
 	c := falconSecretTestClient(t, userSecret("falcon-system", map[string][]byte{"falcon-client-id": []byte("  \n")}))
 
-	_, problem, _ := CheckFalconSecret(context.Background(), c, c, userSpec, "falcon-client-id")
+	problem, _ := CheckFalconSecret(context.Background(), c, c, userSpec, "falcon-client-id")
 
 	require.NotNil(t, problem)
 	assert.Equal(t, falconv1alpha1.ReasonFalconSecretInvalid, problem.Reason)
 }
 
-func TestCheckFalconSecret_ReturnsResourceVersionThatChangesOnRotation(t *testing.T) {
-	secret := userSecret("falcon-system", map[string][]byte{"falcon-client-id": []byte("id")})
-	c := falconSecretTestClient(t, secret)
-
-	first, problem, err := CheckFalconSecret(context.Background(), c, c, userSpec, "falcon-client-id")
-	require.NoError(t, err)
-	require.Nil(t, problem)
-	assert.NotEmpty(t, first)
-
-	again, _, _ := CheckFalconSecret(context.Background(), c, c, userSpec, "falcon-client-id")
-	assert.Equal(t, first, again, "an untouched Secret keeps its version")
-
-	current := &corev1.Secret{}
-	require.NoError(t, c.Get(context.Background(), client.ObjectKeyFromObject(secret), current))
-	current.Data["falcon-client-id"] = []byte("rotated")
-	require.NoError(t, c.Update(context.Background(), current))
-
-	rotated, _, _ := CheckFalconSecret(context.Background(), c, c, userSpec, "falcon-client-id")
-	assert.NotEqual(t, first, rotated)
-}
 func TestFalconSecretWarner_OneEventPerGenerationAndProblem(t *testing.T) {
 	rec := events.NewFakeRecorder(10)
 	obj := &falconv1alpha1.FalconNodeSensor{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "u1", Generation: 1}}
@@ -141,29 +119,6 @@ func statusTestObject(t *testing.T) (client.Client, *falconv1alpha1.FalconNodeSe
 	return c, obj, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}
 }
 
-func TestSetFalconSecretCondition_ReportsAndClears(t *testing.T) {
-	ctx := context.Background()
-	c, obj, req := statusTestObject(t)
-	problem := &FalconSecretProblem{Reason: falconv1alpha1.ReasonFalconSecretNotFound, Message: "not found"}
-
-	require.NoError(t, SetFalconSecretCondition(c, ctx, req, logr.Discard(), obj, &obj.Status.Conditions, 3, problem))
-
-	got := &falconv1alpha1.FalconNodeSensor{}
-	require.NoError(t, c.Get(ctx, req.NamespacedName, got))
-	cond := meta.FindStatusCondition(got.Status.Conditions, falconv1alpha1.ConditionFailed)
-	require.NotNil(t, cond)
-	assert.Equal(t, metav1.ConditionFalse, cond.Status)
-	assert.Equal(t, falconv1alpha1.ReasonFalconSecretNotFound, cond.Reason)
-	assert.Equal(t, "not found", cond.Message)
-	assert.EqualValues(t, 3, cond.ObservedGeneration)
-
-	// Fixed: the condition goes away.
-	require.NoError(t, SetFalconSecretCondition(c, ctx, req, logr.Discard(), got, &got.Status.Conditions, 3, nil, FalconSecretReasons...))
-	require.NoError(t, c.Get(ctx, req.NamespacedName, got))
-	assert.Nil(t, meta.FindStatusCondition(got.Status.Conditions, falconv1alpha1.ConditionFailed))
-}
-
-// Catches: clearing a Failed condition some other step set.
 func TestSetFalconSecretCondition_KeepsUnrelatedFailure(t *testing.T) {
 	ctx := context.Background()
 	c, obj, req := statusTestObject(t)
@@ -171,7 +126,7 @@ func TestSetFalconSecretCondition_KeepsUnrelatedFailure(t *testing.T) {
 		Reason: falconv1alpha1.ReasonInstallFailed, Message: "DaemonSet failed"})
 	require.NoError(t, c.Status().Update(ctx, obj))
 
-	require.NoError(t, SetFalconSecretCondition(c, ctx, req, logr.Discard(), obj, &obj.Status.Conditions, 3, nil, FalconSecretReasons...))
+	require.NoError(t, setFalconSecretCondition(c, ctx, req, logr.Discard(), obj, &obj.Status.Conditions, nil, falconv1alpha1.ReasonFalconSecretNotFound, falconv1alpha1.ReasonFalconSecretInvalid))
 
 	got := &falconv1alpha1.FalconNodeSensor{}
 	require.NoError(t, c.Get(ctx, req.NamespacedName, got))
@@ -180,21 +135,19 @@ func TestSetFalconSecretCondition_KeepsUnrelatedFailure(t *testing.T) {
 	assert.Equal(t, falconv1alpha1.ReasonInstallFailed, cond.Reason)
 }
 
-// Catches: a reconcile that reads the falconSecret clearing the SecretConflict that only writing the operator's own
-// Secret resolves, so the condition would flip on every requeue.
 func TestSetFalconSecretCondition_ClearsOnlyTheGivenReasons(t *testing.T) {
 	ctx := context.Background()
 	c, obj, req := statusTestObject(t)
 	conflict := &FalconSecretProblem{Reason: falconv1alpha1.ReasonSecretConflict, Message: "taken"}
-	require.NoError(t, SetFalconSecretCondition(c, ctx, req, logr.Discard(), obj, &obj.Status.Conditions, 3, conflict))
+	require.NoError(t, setFalconSecretCondition(c, ctx, req, logr.Discard(), obj, &obj.Status.Conditions, conflict))
 
 	got := &falconv1alpha1.FalconNodeSensor{}
 	require.NoError(t, c.Get(ctx, req.NamespacedName, got))
-	require.NoError(t, SetFalconSecretCondition(c, ctx, req, logr.Discard(), got, &got.Status.Conditions, 3, nil, FalconSecretReasons...))
+	require.NoError(t, setFalconSecretCondition(c, ctx, req, logr.Discard(), got, &got.Status.Conditions, nil, falconv1alpha1.ReasonFalconSecretNotFound, falconv1alpha1.ReasonFalconSecretInvalid))
 	require.NoError(t, c.Get(ctx, req.NamespacedName, got))
-	assert.True(t, HasFailedReason(got.Status.Conditions, falconv1alpha1.ReasonSecretConflict), "reading the falconSecret leaves the conflict")
+	assert.NotNil(t, meta.FindStatusCondition(got.Status.Conditions, falconv1alpha1.ConditionFailed), "reading the falconSecret leaves the conflict")
 
-	require.NoError(t, SetFalconSecretCondition(c, ctx, req, logr.Discard(), got, &got.Status.Conditions, 3, nil, SecretConflictReasons...))
+	require.NoError(t, setFalconSecretCondition(c, ctx, req, logr.Discard(), got, &got.Status.Conditions, nil, falconv1alpha1.ReasonSecretConflict))
 	require.NoError(t, c.Get(ctx, req.NamespacedName, got))
-	assert.False(t, HasFailedReason(got.Status.Conditions, falconv1alpha1.ReasonSecretConflict), "writing the Secret clears it")
+	assert.Nil(t, meta.FindStatusCondition(got.Status.Conditions, falconv1alpha1.ConditionFailed), "writing the Secret clears it")
 }

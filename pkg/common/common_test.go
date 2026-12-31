@@ -452,12 +452,6 @@ func TestSplitSensitiveEnvNone(t *testing.T) {
 	}
 }
 
-func TestSensitiveSecretName(t *testing.T) {
-	if got, want := SensitiveSecretName("falcon-node-sensor-config"), "falcon-node-sensor-config-secret"; got != want {
-		t.Errorf("SensitiveSecretName() = %q, want %q", got, want)
-	}
-}
-
 func TestConfigMapChecksum(t *testing.T) {
 	cm := func(data map[string]string) *corev1.ConfigMap {
 		return &corev1.ConfigMap{Data: data}
@@ -503,12 +497,12 @@ func TestConfigMapChecksum(t *testing.T) {
 	})
 }
 
-func TestSensitiveEnvFrom(t *testing.T) {
-	got := SensitiveEnvFrom("falcon-config")
+func TestSecretEnvFrom(t *testing.T) {
+	got := SecretEnvFrom(SensitiveSecretName("falcon-config"))
 	if got.SecretRef == nil || got.SecretRef.Name != "falcon-config-secret" {
-		t.Fatalf("SensitiveEnvFrom() = %+v, want a secretRef to falcon-config-secret", got)
+		t.Fatalf("SecretEnvFrom() = %+v, want a secretRef to falcon-config-secret", got)
 	}
 	if got.SecretRef.Optional != nil && *got.SecretRef.Optional {
-		t.Errorf("SensitiveEnvFrom() Optional = true, want required like the configMapRef, so a missing Secret blocks the pod instead of starting the sensor without its credentials")
+		t.Errorf("SecretEnvFrom() Optional = true, want required")
 	}
 }

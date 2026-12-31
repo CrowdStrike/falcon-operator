@@ -81,7 +81,7 @@ func TestReconcile_NodeSensorFalconOverridesTopLevel(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, cm.Data[k], v)
 		}
 	}
-	// The inline override still applies, from the Secret rather than the ConfigMap.
+	// The token is in the Secret, not the ConfigMap.
 	if got := sensorSecretData(t, c)["FALCONCTL_OPT_PROVISIONING_TOKEN"]; string(got) != "abcd1234" {
 		t.Errorf("FALCONCTL_OPT_PROVISIONING_TOKEN in the Secret = %q, want the nodeSensor.falcon override", got)
 	}
@@ -182,7 +182,6 @@ func TestReconcile_CrowdStrikeRegistryWithoutCredentialsFails(t *testing.T) {
 	}
 }
 
-// Catches: a missing falconSecret only failing the reconcile, without telling the user on the FalconClusterGuard.
 func TestReconcile_MissingFalconSecretSetsCondition(t *testing.T) {
 	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
 		s.FalconSecret = falconv1alpha1.FalconSecret{Enabled: true, Namespace: "falcon-secrets", SecretName: "missing"}
@@ -196,8 +195,6 @@ func TestReconcile_MissingFalconSecretSetsCondition(t *testing.T) {
 	}
 }
 
-// Catches: a component's Secret name being taken by one the operator does not manage only reaching the operator log,
-// and the condition staying after the user frees the name.
 func TestReconcile_ComponentSecretConflictSetsConditionAndClears(t *testing.T) {
 	theirs := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: common.ClusterGuardGKEAutoPilotSecretName, Namespace: cmNamespace}}
 	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
@@ -219,7 +216,7 @@ func TestReconcile_ComponentSecretConflictSetsConditionAndClears(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, fcg = reconcileFCG(t, r, c)
-	if commonctrl.HasFailedReason(fcg.Status.Conditions, falconv1alpha1.ReasonSecretConflict) {
+	if meta.FindStatusCondition(fcg.Status.Conditions, falconv1alpha1.ConditionFailed) != nil {
 		t.Errorf("SecretConflict still set after the name was freed: %+v", fcg.Status.Conditions)
 	}
 }

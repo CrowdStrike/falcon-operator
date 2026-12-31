@@ -20,23 +20,7 @@ Falcon Cluster Guard (FCG) is a unified Kubernetes security service built around
 ### FalconClusterGuard CR Configuration using CrowdStrike API Keys
 FalconClusterGuard reads the CrowdStrike API Keys, and the provisioning token, from a k8s secret named by [`falconSecret`](#falcon-secret-settings). When you provide them, the operator fetches your Falcon Customer ID (CID) and pulls the Falcon Cluster Guard image from the CrowdStrike registry for you. Without them, set `falcon.cid`, `image`, and `registry.type: private`; see [Image and Registry](#image-and-registry). API Keys are required when the Image Analyzer is enabled.
 
-#### Create the Falcon secret
-Create the secret before you apply the FalconClusterGuard:
-
-```sh
-kubectl create namespace falcon-secrets
-kubectl create secret generic falcon-secret -n falcon-secrets \
---from-literal=falcon-client-id=$FALCON_CLIENT_ID \
---from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET
-```
-
-Add `--from-literal=falcon-cid=$FALCON_CID` and `--from-literal=falcon-provisioning-token=$FALCON_PROVISIONING_TOKEN` if you use them. See [Secret Keys](#secret-keys).
-
-#### Verify
-```sh
-kubectl get secret falcon-secret -n falcon-secrets -o jsonpath='{.data}' | jq 'keys'
-```
-Expected output: a list that includes `falcon-client-id` and `falcon-client-secret`.
+Create the secret before you apply the FalconClusterGuard; see [Falcon Secret Settings](#falcon-secret-settings).
 
 > [!IMPORTANT]
 > It is recommended to establish new API credentials for the installation at https://falcon.crowdstrike.com/support/api-clients-and-keys. Required permissions are:
@@ -74,7 +58,7 @@ spec:
 #### Falcon API Settings
 | Spec                     | Description                                                                                                                                                                                                                          |
 |:-------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| falcon_api.cloud_region  | (optional) CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, us-3, eu-1, us-gov-1, us-gov-2);<br> A [Falcon Secret with credentials](#falcon-secret-settings) is required if `cloud_region: autodiscover`;<br> `autodiscover` cannot be used for us-gov-1 or us-gov-2 |
+| falcon_api.cloud_region  | (optional) CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, us-3, eu-1, us-gov-1, us-gov-2);<br> `autodiscover` uses the credentials in the [Falcon Secret](#falcon-secret-settings);<br> `autodiscover` cannot be used for us-gov-1 or us-gov-2 |
 | falcon_api.cid           | (optional) CrowdStrike Falcon CID API override; Required for us-gov-2                                                                                                                                                                |
 | falcon_api.host_override | (optional) Hostname of the CrowdStrike API endpoint to use, for example `api.crowdstrike.com`. When set, `cloud_region` is not used to select the API endpoint                                                                     |
 
@@ -250,7 +234,7 @@ Tolerations can be added or updated through the operator, but removing a tolerat
 #### Falcon Sensor Settings
 | Spec                      | Description                                                                                                                                                                                                                  |
 |:--------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| falcon.cid                | (optional) CrowdStrike Falcon CID override;<br> A [Falcon Secret with credentials](#falcon-secret-settings) is required if this field is not set;<br> Required for us-gov-2 |
+| falcon.cid                | (optional) CrowdStrike Falcon CID override;<br> When it is not set, the CID is fetched with the credentials in the [Falcon Secret](#falcon-secret-settings);<br> Required for us-gov-2 |
 | falcon.apd                | (optional) Disable the Falcon Sensor's use of a proxy.                                                                                                                                                                       |
 | falcon.aph                | (optional) The application proxy host to use for Falcon sensor proxy configuration.                                                                                                                                          |
 | falcon.app                | (optional) The application proxy port to use for Falcon sensor proxy configuration.                                                                                                                                          |
@@ -259,7 +243,7 @@ Tolerations can be added or updated through the operator, but removing a tolerat
 | falcon.trace              | (optional) Set sensor trace level (none, err, warn, info, debug).                                                                                                                                                            |
 
 #### Falcon CTL Option Overrides
-`controller.falcon` and `nodeSensor.falcon` override the top-level `falcon` settings `apd`, `aph`, `app`, `billing`, `tags`, and `trace` for one component. A setting left unset uses the top-level value, and a set one replaces it; `tags` replaces the top-level list rather than adding to it. `cid` is only set at the top level. The provisioning token comes from the `falcon-provisioning-token` key of the [Falcon Secret](#falcon-secret-settings) and is used by every component.
+`controller.falcon` and `nodeSensor.falcon` override the top-level `falcon` settings `apd`, `aph`, `app`, `billing`, `tags`, and `trace` for one component. A setting left unset uses the top-level value, and a set one replaces it; `tags` replaces the top-level list rather than adding to it. `cid` is only set at the top level. The provisioning token comes from the `falcon-provisioning-token` key of the [Falcon Secret](#falcon-secret-settings).
 
 For example, to collect debug logs from the node sensor only:
 
@@ -273,7 +257,7 @@ spec:
 ```
 
 #### Falcon Secret Settings
-`falconSecret` names the k8s secret that holds the Falcon API client ID and secret and the provisioning token. The secret is read on every reconcile and never copied into the FalconClusterGuard. It can be in any namespace: the operator copies only the values each component uses into a secret it manages in `installNamespace`, which that component's pods load. The operator never writes these values to a ConfigMap.
+`falconSecret` names the k8s secret that holds the Falcon API client ID and secret and the provisioning token. The secret can be in any namespace: the operator copies only the values each component uses into a secret it manages in `installNamespace`, which that component's pods load. The operator never writes these values to a ConfigMap.
 
 | Spec                    | Description                                                                                    |
 |:------------------------|:-----------------------------------------------------------------------------------------------|
@@ -287,39 +271,40 @@ spec:
 | falcon-client-id          | CrowdStrike API Client ID                                                                                         |
 | falcon-client-secret      | CrowdStrike API Client Secret                                                                                     |
 | falcon-cid                | (optional) CrowdStrike Falcon CID; when present it takes precedence over [`falcon.cid`](#falcon-sensor-settings) and [`falcon_api.cid`](#falcon-api-settings) |
-| falcon-provisioning-token | (optional) Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID); used by every component |
+| falcon-provisioning-token | (optional) Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID) |
 
 Example of creating k8s secret with sensitive Falcon values:
-```sh
-kubectl create secret generic falcon-secret -n $FALCON_SECRET_NAMESPACE \
+```bash
+{{ .KubeCmd }} create namespace $FALCON_SECRET_NAMESPACE
+{{ .KubeCmd }} create secret generic falcon-secret -n $FALCON_SECRET_NAMESPACE \
 --from-literal=falcon-client-id=$FALCON_CLIENT_ID \
 --from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET \
 --from-literal=falcon-cid=$FALCON_CID \
 --from-literal=falcon-provisioning-token=$FALCON_PROVISIONING_TOKEN
 ```
 
-When you update the secret, for example to rotate the provisioning token, the operator copies the new values and the affected pods restart on their own.
+When you update the secret, for example to rotate the provisioning token, the operator copies the new values and the affected pods restart on their own, except node sensor pods when `nodeSensor.updateStrategy.type` is `OnDelete`.
 
 If the secret is missing, or lacks `falcon-client-id` or `falcon-client-secret` while the Image Analyzer is enabled, the `Failed` condition reports `FalconSecretNotFound` or `FalconSecretInvalid`, naming the secret but never a value, and nothing is deployed until you fix it.
 
 ##### Verify
 ```sh
-kubectl get falconclusterguard falcon-clusterguard -o jsonpath='{.status.conditions[?(@.type=="Failed")].reason}'
-kubectl get configmap -n falcon-system -o yaml | grep -cE 'PROVISIONING_TOKEN|AGENT_CLIENT_(ID|SECRET)'
+{{ .KubeCmd }} get secret falcon-secret -n $FALCON_SECRET_NAMESPACE -o jsonpath='{.data}' | jq 'keys'
+{{ .KubeCmd }} get falconclusterguard falcon-clusterguard -o jsonpath='{.status.conditions[?(@.type=="Failed")].reason}'
 ```
-Expected output: the first command prints nothing, and the second prints `0`.
+Expected output: the first command lists the keys you set, including `falcon-client-id` and `falcon-client-secret`, and the second prints nothing.
 
 ##### GKE Autopilot
 The GKE Autopilot WorkloadAllowlist matches the secret the node sensor container loads by name, so with `nodeSensor.gke.autopilot: true` the operator names the node sensor's copy `falcon-clusterguard-secret`. Give your own secret any other name. The operator does not overwrite a secret it does not manage: if `installNamespace` already has your own `falcon-clusterguard-secret`, the `Failed` condition reports `SecretConflict` and the node sensor is not updated until you move your secret to another name or namespace and point `falconSecret` at it.
 
 ##### Moving from credentials set in the resource
 > [!WARNING]
-> Setting credentials directly in the FalconClusterGuard (or in a FalconDeployment with `deployClusterGuard: true`) is supported only for backward compatibility and will be deprecated in an upcoming release. Those values are stored in plain text in the resource. When they are set, the operator emits a `DeprecatedInlineValue` Warning event that names the fields, but never their values. Move them to a [Falcon Secret](#falcon-secret-settings), then remove them from the resource.
+> Setting credentials directly in the FalconClusterGuard (or in a FalconDeployment with `deployClusterGuard: true`) will be deprecated in an upcoming release. Those values are stored in plain text in the resource. Move them to a [Falcon Secret](#falcon-secret-settings) and remove them from the resource.
 
 ```sh
-kubectl get events -A --field-selector reason=DeprecatedInlineValue
+{{ .KubeCmd }} get events.events.k8s.io -A --field-selector reason=DeprecatedInlineValue
 ```
-Expected output after the move: `No resources found`.
+Expected output after the move: no new events; earlier ones expire after the cluster's event TTL (one hour by default).
 
 ### Auto Proxy Configuration
 

@@ -42,8 +42,7 @@ type FalconDeploymentReconciler struct {
 	deprecations k8sutils.DeprecationWarner
 }
 
-// warnDeprecatedFields warns about credentials set inline in the FalconDeployment spec, including those that reach the
-// FalconClusterGuard it creates, which does not warn itself.
+// warnDeprecatedFields warns once per generation about inline credentials in the spec.
 func (r *FalconDeploymentReconciler) warnDeprecatedFields(log logr.Logger, fd *falconv1alpha1.FalconDeployment) {
 	fields := k8sutils.FalconDeploymentInlineSecretFields(&fd.Spec)
 	if r.deprecations.Warn(r.Recorder, fd, fields) {

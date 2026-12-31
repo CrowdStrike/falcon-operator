@@ -39,8 +39,6 @@ func req(name string) reconcile.Request {
 	return reconcile.Request{NamespacedName: types.NamespacedName{Name: name}}
 }
 
-// Catches: matching on name alone, matching the install namespace instead of the one falconSecret names, or ignoring
-// a disabled falconSecret. The user's Secret may be in any namespace, since the operator copies the values it uses.
 func TestClusterGuards_MatchesTheNamedSecretOnly(t *testing.T) {
 	c := newClient(t,
 		&falconv1alpha1.FalconClusterGuard{ObjectMeta: metav1.ObjectMeta{Name: "uses-it"},

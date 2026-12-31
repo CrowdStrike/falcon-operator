@@ -11,10 +11,10 @@ import (
 	"github.com/crowdstrike/gofalcon/falcon"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 )
 
-// credentials are the values the components authenticate with. They live only in this value for the length of a
-// reconcile and are never written back to the resource.
+// credentials are the values read from the falconSecret, or from the spec when falconSecret is disabled.
 type credentials struct {
 	ClientID          string
 	ClientSecret      string
@@ -22,8 +22,7 @@ type credentials struct {
 	ProvisioningToken string
 }
 
-// loadCredentials reads the FalconSecret named by spec. When it is not enabled, the values set inline in spec are used,
-// which is kept for backward compatibility only.
+// loadCredentials reads the falconSecret, or the inline spec values when it is disabled.
 func (r *FalconClusterGuardReconciler) loadCredentials(ctx context.Context, spec *falconv1alpha1.FalconClusterGuardSpec) (credentials, error) {
 	if !spec.FalconSecret.Enabled {
 		creds := credentials{ProvisioningToken: spec.Falcon.PToken}
@@ -46,27 +45,11 @@ func (r *FalconClusterGuardReconciler) loadCredentials(ctx context.Context, spec
 	}, nil
 }
 
-// apiConfig returns the gofalcon configuration for the Falcon API, or nil without a client ID and secret.
-func (c credentials) apiConfig(api *falconv1alpha1.FalconClusterGuardFalconAPI) *falcon.ApiConfig {
-	if c.ClientID == "" || c.ClientSecret == "" {
-		return nil
-	}
-	return c.componentFalconAPI(api).ApiConfig()
-}
-
 // sensorConfig returns the sensor settings the components read: the spec's, with the provisioning token and CID from
 // the credentials. A CID in the FalconSecret wins over falcon.cid.
 func (c credentials) sensorConfig(spec falconv1alpha1.FalconClusterGuardFalconSensor) falconv1alpha1.FalconSensor {
-	sensor := falconv1alpha1.FalconSensor{
-		CID:     spec.CID,
-		APD:     spec.APD,
-		APH:     spec.APH,
-		APP:     spec.APP,
-		Billing: spec.Billing,
-		PToken:  c.ProvisioningToken,
-		Tags:    spec.Tags,
-		Trace:   spec.Trace,
-	}
+	sensor := falconv1alpha1.FalconSensor(spec)
+	sensor.PToken = c.ProvisioningToken
 	if c.CID != nil {
 		sensor.CID = c.CID
 	}
@@ -80,18 +63,13 @@ func (c credentials) componentFalconAPI(spec *falconv1alpha1.FalconClusterGuardF
 	if spec == nil && c == (credentials{}) {
 		return nil
 	}
-	api := &falconv1alpha1.FalconAPI{ClientId: c.ClientID, ClientSecret: c.ClientSecret}
+	api := &falconv1alpha1.FalconAPI{}
 	if spec != nil {
-		api.CloudRegion = spec.CloudRegion
-		api.HostOverride = spec.HostOverride
-		if spec.CID != nil {
-			cid := *spec.CID
-			api.CID = &cid
-		}
+		api = (*falconv1alpha1.FalconAPI)(spec.DeepCopy())
 	}
+	api.ClientId, api.ClientSecret = c.ClientID, c.ClientSecret
 	if c.CID != nil {
-		cid := *c.CID
-		api.CID = &cid
+		api.CID = ptr.To(*c.CID)
 	}
 	return api
 }

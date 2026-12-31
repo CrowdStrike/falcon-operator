@@ -337,7 +337,6 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 	Context("When validating the credential fields", func() {
 		ctx := context.Background()
 
-		// Unstructured so fields left out of the manifest take their CRD defaults, as they do from kubectl apply.
 		newClusterGuard := func(name string, spec map[string]interface{}) *unstructured.Unstructured {
 			resource := &unstructured.Unstructured{Object: map[string]interface{}{"spec": spec}}
 			resource.SetGroupVersionKind(falconv1alpha1.GroupVersion.WithKind("FalconClusterGuard"))
@@ -345,18 +344,6 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 			return resource
 		}
 
-		It("should default internal and certManager when they are left out of the manifest", func() {
-			resource := newClusterGuard("defaults-internal-certmanager", map[string]interface{}{})
-			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			defer func() { Expect(k8sClient.Delete(ctx, resource)).To(Succeed()) }()
-
-			spec := resource.Object["spec"].(map[string]interface{})
-			Expect(spec).To(HaveKeyWithValue("internal", HaveKeyWithValue("buildStage", "release")))
-			Expect(spec).To(HaveKeyWithValue("certManager", HaveKeyWithValue("enabled", false)))
-		})
-
-		// The inline fields are kept for backward compatibility, so a manifest that still sets them must keep applying
-		// under strict validation, the kubectl apply default.
 		DescribeTable("should still accept inline credentials under strict validation",
 			func(name string, spec map[string]interface{}) {
 				resource := newClusterGuard(name, spec)

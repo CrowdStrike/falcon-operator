@@ -339,12 +339,6 @@ func TestMigrationScriptFieldCoverage(t *testing.T) {
 			typ:    reflect.TypeFor[falconv1alpha1.FalconClusterGuardFalconSensor](),
 			fields: []string{"apd", "aph", "app", "billing", "cid", "provisioning_token", "tags", "trace"},
 		},
-		// falcon_api stays at the FalconDeployment top level, which the controller passes to FalconClusterGuard.
-		{
-			name:   "FalconClusterGuardFalconAPI",
-			typ:    reflect.TypeFor[falconv1alpha1.FalconClusterGuardFalconAPI](),
-			fields: []string{"cid", "client_id", "client_secret", "cloud_region", "host_override"},
-		},
 		{
 			name:   "FalconClusterGuardRegistrySpec",
 			typ:    reflect.TypeFor[falconv1alpha1.FalconClusterGuardRegistrySpec](),

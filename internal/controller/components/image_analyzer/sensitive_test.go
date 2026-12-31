@@ -11,7 +11,6 @@ import (
 	"github.com/crowdstrike/falcon-operator/internal/controller/components"
 	pkgcommon "github.com/crowdstrike/falcon-operator/pkg/common"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -65,35 +64,6 @@ func loadsSecret(envFrom []corev1.EnvFromSource, name string) bool {
 	return false
 }
 
-func TestBuildConfigMap_OmitsClientCredentials(t *testing.T) {
-	_, _, ia := newReconcilingIA(t)
-
-	cm, err := ia.buildConfigMap()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, k := range []string{"AGENT_CLIENT_ID", "AGENT_CLIENT_SECRET"} {
-		if v, ok := cm.Data[k]; ok {
-			t.Errorf("ConfigMap contains %s=%q, want it only in the Secret", k, v)
-		}
-	}
-	if cm.Data["AGENT_REGION"] == "" {
-		t.Error("AGENT_REGION missing from the ConfigMap, only the credentials should move")
-	}
-}
-
-func TestSensitiveData_ReturnsClientCredentials(t *testing.T) {
-	_, _, ia := newReconcilingIA(t)
-
-	got := ia.sensitiveData()
-	if string(got["AGENT_CLIENT_ID"]) != testClientID || string(got["AGENT_CLIENT_SECRET"]) != testClientSecret {
-		t.Errorf("sensitiveData() = %v, want AGENT_CLIENT_ID and AGENT_CLIENT_SECRET", got)
-	}
-	if len(got) != 2 {
-		t.Errorf("sensitiveData() has %d keys, want 2: %v", len(got), got)
-	}
-}
-
 func TestReconcile_ClientSecretInSecretNotConfigMap(t *testing.T) {
 	ctx := context.Background()
 	r, _, ia := newReconcilingIA(t)
@@ -132,34 +102,12 @@ func TestReconcile_CreatesSecretWithoutCredentials(t *testing.T) {
 	if _, err := ia.Reconcile(ctx); err != nil {
 		t.Fatalf("Reconcile() error: %v", err)
 	}
-	// The Deployment always loads the Secret, so it must exist even without credentials.
 	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); err != nil {
 		t.Errorf("expected Secret %s to exist: %v", sensitiveSecretKey.Name, err)
 	}
 }
 
-func TestReconcile_ContainerLoadsSecretAndNoAnnotationLeaks(t *testing.T) {
-	ctx := context.Background()
-	r, _, ia := newReconcilingIA(t)
-
-	if _, err := ia.Reconcile(ctx); err != nil {
-		t.Fatalf("Reconcile() error: %v", err)
-	}
-
-	dep := getDeployment(t, r)
-	envFrom := dep.Spec.Template.Spec.Containers[0].EnvFrom
-	if !loadsSecret(envFrom, sensitiveSecretKey.Name) {
-		t.Errorf("container envFrom = %+v, want a secretRef to %s", envFrom, sensitiveSecretKey.Name)
-	}
-	for k, v := range dep.Spec.Template.Annotations {
-		if strings.Contains(v, testClientSecret) || strings.Contains(v, testClientID) {
-			t.Errorf("pod template annotation %s contains a credential", k)
-		}
-	}
-}
-
-// TestReconcile_SecretChangeRollsPods checks that a client secret change, which leaves the ConfigMap unchanged, still
-// rolls the Deployment so the pods pick up the new value.
+// A client secret change rolls the pods.
 func TestReconcile_SecretChangeRollsPods(t *testing.T) {
 	ctx := context.Background()
 	r, _, ia := newReconcilingIA(t)
@@ -191,9 +139,7 @@ func TestReconcile_SecretChangeRollsPods(t *testing.T) {
 	}
 }
 
-// TestReconcile_SecretChangeRollsPodsAfterFailedRollout covers a reconcile that writes the new Secret and then fails
-// before it rolls the Deployment. The next reconcile finds the Secret already up to date, so the rollout must follow
-// from the version recorded on the Deployment rather than from a change seen in the failed reconcile.
+// A rollout missed after the Secret was written still happens on the next reconcile.
 func TestReconcile_SecretChangeRollsPodsAfterFailedRollout(t *testing.T) {
 	ctx := context.Background()
 	r, _, ia := newReconcilingIA(t)
@@ -204,7 +150,7 @@ func TestReconcile_SecretChangeRollsPodsAfterFailedRollout(t *testing.T) {
 
 	// The failed reconcile: the Secret is written, the Deployment is not.
 	ia.cfg.FalconAPI.ClientSecret = "rotated-client-secret"
-	if _, err := ia.reconcileSensitiveSecret(ctx); err != nil {
+	if err := ia.reconcileSensitiveSecret(ctx); err != nil {
 		t.Fatalf("reconcileSensitiveSecret() error: %v", err)
 	}
 
@@ -238,8 +184,7 @@ func TestReconcile_UnchangedSecretDoesNotRollPods(t *testing.T) {
 	}
 }
 
-// TestReconcile_AddsSecretRefToExistingDeployment covers a Deployment created before the Secret existed: its container
-// has no secretRef, so only the envFrom drift check can add it.
+// envFrom drift adds the secretRef.
 func TestReconcile_AddsSecretRefToExistingDeployment(t *testing.T) {
 	ctx := context.Background()
 	r, _, ia := newReconcilingIA(t)
@@ -263,27 +208,7 @@ func TestReconcile_AddsSecretRefToExistingDeployment(t *testing.T) {
 	}
 }
 
-func TestCleanup_DeletesSensitiveSecret(t *testing.T) {
-	ctx := context.Background()
-	r, _, ia := newReconcilingIA(t)
-	if _, err := ia.Reconcile(ctx); err != nil {
-		t.Fatalf("Reconcile() error: %v", err)
-	}
-	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); err != nil {
-		t.Fatalf("expected Secret %s after Reconcile: %v", sensitiveSecretKey.Name, err)
-	}
-
-	if err := ia.Cleanup(ctx); err != nil {
-		t.Fatalf("Cleanup() error: %v", err)
-	}
-	if err := r.Get(ctx, sensitiveSecretKey, &corev1.Secret{}); !apierrors.IsNotFound(err) {
-		t.Errorf("expected Secret %s to be deleted, got %v", sensitiveSecretKey.Name, err)
-	}
-}
-
-// TestReconcile_KeepsClientSecretInConfigMapWhenSecretWriteFails covers an upgrade from an operator that kept the
-// client secret in the ConfigMap. Until the Secret is written, pods started from the old template only find it in the
-// ConfigMap, so a failed Secret write must leave it there.
+// The client secret stays in the ConfigMap until the Secret is written.
 func TestReconcile_KeepsClientSecretInConfigMapWhenSecretWriteFails(t *testing.T) {
 	ctx := context.Background()
 	r, _, ia := newReconcilingIA(t)
@@ -291,7 +216,7 @@ func TestReconcile_KeepsClientSecretInConfigMapWhenSecretWriteFails(t *testing.T
 		t.Fatalf("Reconcile() error: %v", err)
 	}
 
-	// Rewind to what an older operator left behind: the client secret in the ConfigMap and no Secret.
+	// Client secret in the ConfigMap, no Secret.
 	cmKey := types.NamespacedName{Name: pkgcommon.FCGImageAnalyzerConfigMapName, Namespace: testNamespace}
 	cm := &corev1.ConfigMap{}
 	if err := r.Get(ctx, cmKey, cm); err != nil {

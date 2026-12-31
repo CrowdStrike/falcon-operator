@@ -62,13 +62,13 @@ The FalconDeployment Spec contains fields that are shared by all child component
 | :---- | :---- |
 | falcon\_api.cloud\_region | CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, us-3, eu-1, us-gov-1, us-gov-2); `autodiscover` cannot be used for us-gov-1 or us-gov-2 |
 | falcon\_api.cid | (Optional) CrowdStrike Falcon CID API override;<br> Required for us-gov-2 |
-| falconSecret | (Optional) The k8s secret with the Falcon API client ID and secret and the provisioning token, passed to every component. See [Falcon Secret Settings](#falcon-secret-settings) |
+| falconSecret | (Recommended) The k8s secret with the Falcon API client ID and secret and the provisioning token, passed to every component. See [Falcon Secret Settings](#falcon-secret-settings) |
 | registry.type | (Optional) Type of container registry to be used. Options: acr, ecr, gcr, crowdstrike, openshift. The `registry` settings are passed to the admission controller, image analyzer, and container sensor. FalconClusterGuard does not use them; set `falconClusterGuard.registry` instead. |
 | registry.acr\_name | (Optional) (Azure only) Name of the Azure Container Registry for Falcon Container push |
 | registry.tls.caCertificate | (Optional) CA Certificate bundle as a string or base64 encoded string |
 | registry.tls.caCertificateConfigMap | (Optional) Name of ConfigMap containing CA Certificate bundle |
 | registry.tls.insecure\_skip\_verify | (Optional) Boolean to allow pushing to docker registries over HTTPS with failed TLS verification |
-| deployClusterGuard | (Optional) Boolean to deploy Falcon Cluster Guard (combines the Cluster Guard Controller, node sensor, and optional Image Analyzer). Default: False. Provide the Falcon API credentials and provisioning token with [`falconSecret`](#falcon-secret-settings). **Recommended over deployNodeSensor and deployAdmissionController.** |
+| deployClusterGuard | (Optional) Boolean to deploy Falcon Cluster Guard (combines the Cluster Guard Controller, node sensor, and optional Image Analyzer). Default: False. **Recommended over deployNodeSensor and deployAdmissionController.** |
 | deployImageAnalyzer | (Optional) Boolean to deploy the Image Analyzer. Set to `false` with `deployClusterGuard`, and use `falconClusterGuard.imageAnalyzer.enabled` instead. Default: True |
 | deployAdmissionController | (Optional) Boolean to deploy the Admission Controller. Set to `false` with `deployClusterGuard`. Default: True |
 | deployNodeSensor | (Optional) Boolean to deploy Falcon Node Sensor. Set to `false` with `deployClusterGuard`. Default: True |
@@ -96,14 +96,18 @@ Each component chooses its image in the order described in the "Image selection 
 | falconSecret.namespace  | Required if `enabled: true`; k8s namespace with relevant k8s secret                            |
 | falconSecret.secretName | Required if `enabled: true`; name of k8s secret with sensitive Falcon API and sensor values    |
 
-Falcon secret settings are used to read the following sensitive Falcon API and sensor values from an existing k8s secret on your cluster. The FalconDeployment passes `falconSecret` to every component it deploys.
+Falcon secret settings are used to read the following sensitive Falcon API and sensor values from an existing k8s secret on your cluster.
+
+> [!IMPORTANT]
+> When Falcon Secret is enabled, ALL spec parameters in the list of [secret keys](#secret-keys) will be overwritten.
+> If a key/value does not exist in your k8s secret, the value will be overwritten as an empty string.
 
 ##### Secret Keys
 | Secret Key                | Description                                                                                         |
 |:--------------------------|:----------------------------------------------------------------------------------------------------|
 | falcon-client-id          | CrowdStrike API Client ID                                                                           |
 | falcon-client-secret      | CrowdStrike API Client Secret                                                                       |
-| falcon-cid                | (optional) CrowdStrike Falcon CID; when present it takes precedence over `falcon_api.cid` and `falcon.cid` |
+| falcon-cid                | (optional) Replaces `falcon_api.cid` and `falcon.cid`                                               |
 | falcon-provisioning-token | (optional) Installation token that prevents unauthorized hosts from being added to your CID         |
 
 Create the secret before you apply the FalconDeployment:
@@ -124,12 +128,12 @@ Expected output: a list that includes `falcon-client-id` and `falcon-client-secr
 
 ##### Moving from credentials set in the resource
 > [!WARNING]
-> Setting the Falcon API client ID and secret or the provisioning token directly in the FalconDeployment is supported only for backward compatibility and will be deprecated in an upcoming release. Those values are stored in plain text in the resource. When they are set in the FalconDeployment's `falcon_api`, or in `falconClusterGuard` with `deployClusterGuard: true`, the operator emits a `DeprecatedInlineValue` Warning event that names the fields, but never their values. Move them to a [Falcon Secret](#falcon-secret-settings), then remove them from the resource.
+> Setting `falcon_api.client_id` or `falcon_api.client_secret` in the FalconDeployment, or credentials under `falconClusterGuard` with `deployClusterGuard: true`, is supported for backward compatibility and will be deprecated in an upcoming release. Those values are stored in plain text in the resource, and the operator emits a `DeprecatedInlineValue` Warning event that names the fields, but never their values. Move them to a [Falcon Secret](#falcon-secret-settings) and remove them from the resource.
 
 ```sh
-kubectl get events -A --field-selector reason=DeprecatedInlineValue
+kubectl get events.events.k8s.io -A --field-selector reason=DeprecatedInlineValue
 ```
-Expected output after the move: `No resources found`.
+Expected output after the move: no new events; earlier ones expire after the cluster's event TTL (one hour by default).
 
 ### Example Configurations
 

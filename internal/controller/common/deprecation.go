@@ -40,9 +40,8 @@ func ClusterGuardInlineSecretFields(prefix string, spec *v1alpha1.FalconClusterG
 	return fields
 }
 
-// FalconDeploymentInlineSecretFields returns the paths of the credentials set in a FalconDeployment's own falcon_api,
-// which it passes to every component, and in falconClusterGuard when deployClusterGuard is set. The FalconClusterGuard
-// does not warn itself, since the user wrote the values in the FalconDeployment.
+// FalconDeploymentInlineSecretFields returns the paths of the credentials set in a FalconDeployment's falcon_api, and in
+// falconClusterGuard when deployClusterGuard is set.
 func FalconDeploymentInlineSecretFields(spec *v1alpha1.FalconDeploymentSpec) []string {
 	var fields []string
 	if api := spec.FalconAPI; api != nil {
@@ -62,22 +61,19 @@ func FalconDeploymentInlineSecretFields(spec *v1alpha1.FalconDeploymentSpec) []s
 // DeprecationMessage is the warning for fields, which names the fields but never their values.
 func DeprecationMessage(fields []string) string {
 	return strings.Join(fields, ", ") + " set in the resource will be deprecated in an upcoming release and is stored " +
-		"in plain text; move the values to the Secret named by falconSecret instead"
+		"in plain text; move the values to the Secret named by falconSecret"
 }
 
-// DeprecationWarner emits a Warning event for credential fields set directly in a resource spec. The zero value is ready
-// to use. Each reconciler owns one, so a warning is emitted once per object generation rather than on every requeue,
-// and again when the user edits the spec.
+// DeprecationWarner emits a Warning event once per object generation. The zero value is ready to use.
 type DeprecationWarner struct {
 	mu     sync.Mutex
 	warned map[types.UID]int64
 }
 
-// Warn emits one Warning event on obj naming the deprecated fields, unless it already did for this generation of obj.
-// It reports whether it emitted one, so the caller can log it too. It does nothing when no fields are set or obj is
-// controlled by a FalconDeployment, which warns about the spec it passes down instead.
+// Warn emits a Warning event on obj naming fields and reports whether it did. It skips objects controlled by a
+// FalconDeployment, which warns instead.
 func (w *DeprecationWarner) Warn(recorder events.EventRecorder, obj client.Object, fields []string) bool {
-	if len(fields) == 0 || IsControlledByFalconDeployment(obj) {
+	if len(fields) == 0 || isControlledByFalconDeployment(obj) {
 		return false
 	}
 
@@ -98,8 +94,7 @@ func (w *DeprecationWarner) Warn(recorder events.EventRecorder, obj client.Objec
 	return true
 }
 
-// IsControlledByFalconDeployment reports whether obj is controlled by a FalconDeployment.
-func IsControlledByFalconDeployment(obj client.Object) bool {
+func isControlledByFalconDeployment(obj client.Object) bool {
 	owner := metav1.GetControllerOf(obj)
 	if owner == nil || owner.Kind != "FalconDeployment" {
 		return false

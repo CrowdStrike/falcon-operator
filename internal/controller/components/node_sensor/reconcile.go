@@ -38,9 +38,8 @@ func (n *NodeSensor) withAppLabels(l map[string]string, appName string) map[stri
 }
 
 type NodeSensor struct {
-	r   k8sutils.Reconciler
-	cfg Config
-	// sensitiveVersion is the resourceVersion of the sensitive Secret, set by reconcileSensitiveSecret.
+	r                k8sutils.Reconciler
+	cfg              Config
 	sensitiveVersion string
 }
 
@@ -57,8 +56,7 @@ func (n *NodeSensor) Reconcile(ctx context.Context) (ctrl.Result, error) {
 	if err := n.reconcilePriorityClass(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
-	// The Secret must exist before the ConfigMap loses the sensitive keys, so a pod started from the old template
-	// still finds the credentials in one of them.
+	// Written before the ConfigMap drops the sensitive keys, so a failed write leaves them in the ConfigMap.
 	if err := n.reconcileSensitiveSecret(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -133,7 +131,7 @@ func (n *NodeSensor) Cleanup(ctx context.Context) (ctrl.Result, error) {
 	ns := n.cfg.InstallNamespace
 	objs := []client.Object{
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.ClusterGuardNodeSensorConfigMapName, Namespace: ns}},
-		// The Secret is named for GKE Autopilot only there, and the node sensor may have run with either setting.
+		// Either name: GKE Autopilot may have been toggled.
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardNodeSensorConfigMapName), Namespace: ns}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.ClusterGuardGKEAutoPilotSecretName, Namespace: ns}},
 		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.ClusterGuardNodeSensorClusterRoleBindingName}},

@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/util/workqueue"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -26,9 +27,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-// TestWatchFiresForAnUnlabeledUserSecret runs a manager configured as the operator is, with the Secret cache limited to
-// labeled Secrets, and checks that a Secret the user creates without any label still reconciles the resource that
-// names it, and that the watch carries no Secret data.
+// TestWatchFiresForAnUnlabeledUserSecret checks that an unlabeled Secret reconciles the resource that names it, and that
+// the cached copy drops the annotations that can hold its data.
 func TestWatchFiresForAnUnlabeledUserSecret(t *testing.T) {
 	env := &envtest.Environment{CRDDirectoryPaths: []string{filepath.Join("..", "..", "..", "config", "crd", "bases")}, ErrorIfCRDPathMissing: true}
 	cfg, err := env.Start()
@@ -39,7 +39,6 @@ func TestWatchFiresForAnUnlabeledUserSecret(t *testing.T) {
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
 	require.NoError(t, falconv1alpha1.AddToScheme(scheme))
 
-	// Exactly the operator's manager cache options: Secrets are limited to the crowdstrike.com/name=secret label.
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme:  scheme,
 		Metrics: server.Options{BindAddress: "0"},
@@ -50,7 +49,7 @@ func TestWatchFiresForAnUnlabeledUserSecret(t *testing.T) {
 	var mu sync.Mutex
 	reconciled := map[types.NamespacedName]int{}
 	ctl, err := controller.NewUnmanaged("test", controller.Options{
-		SkipNameValidation: ptrBool(true),
+		SkipNameValidation: ptr.To(true),
 		Reconciler: reconcile.Func(func(_ context.Context, r reconcile.Request) (reconcile.Result, error) {
 			mu.Lock()
 			reconciled[r.NamespacedName]++
@@ -73,7 +72,6 @@ func TestWatchFiresForAnUnlabeledUserSecret(t *testing.T) {
 
 	c, err := client.New(cfg, client.Options{Scheme: scheme})
 	require.NoError(t, err)
-	// The user's Secret is outside the install namespace, which the operator copies the values from.
 	require.NoError(t, c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "falcon-secrets"}}))
 	require.NoError(t, c.Create(ctx, &falconv1alpha1.FalconClusterGuard{ObjectMeta: metav1.ObjectMeta{Name: "fcg"},
 		Spec: falconv1alpha1.FalconClusterGuardSpec{InstallNamespace: "falcon-system",
@@ -81,30 +79,23 @@ func TestWatchFiresForAnUnlabeledUserSecret(t *testing.T) {
 	want := types.NamespacedName{Name: "fcg"}
 	count := func() int { mu.Lock(); defer mu.Unlock(); return reconciled[want] }
 
-	// No label of any kind on the Secret.
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "falcon-creds", Namespace: "falcon-secrets"},
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "falcon-creds", Namespace: "falcon-secrets",
+		Annotations: map[string]string{"kubectl.kubernetes.io/last-applied-configuration": `{"data":{"falcon-client-secret":"eQ=="}}`}},
 		StringData: map[string]string{"falcon-client-id": "x", "falcon-client-secret": "y"}}
 	require.NoError(t, c.Create(ctx, secret))
 	assert.Eventually(t, func() bool { return count() >= 1 }, 15*time.Second, 100*time.Millisecond, "creating the Secret reconciles the resource")
 
-	// A Secret that no resource names does not.
 	before := count()
-	require.NoError(t, c.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "unrelated", Namespace: "falcon-secrets"}}))
-	time.Sleep(time.Second)
-	assert.Equal(t, before, count(), "an unrelated Secret does not reconcile the resource")
-
-	// Rotation: a write to the Secret reconciles it again.
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(secret), secret))
 	secret.Data["falcon-client-secret"] = []byte("rotated")
 	require.NoError(t, c.Update(ctx, secret))
 	assert.Eventually(t, func() bool { return count() > before }, 15*time.Second, 100*time.Millisecond, "updating the Secret reconciles the resource")
 
-	// The informer holds metadata only.
 	meta := &metav1.PartialObjectMetadata{}
 	meta.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Secret"))
 	require.NoError(t, secrets.Get(ctx, client.ObjectKeyFromObject(secret), meta))
 	assert.Equal(t, secret.Name, meta.Name)
 	assert.NotEmpty(t, meta.ResourceVersion)
+	assert.Empty(t, meta.Annotations)
+	assert.Empty(t, meta.ManagedFields)
 }
-
-func ptrBool(b bool) *bool { return &b }

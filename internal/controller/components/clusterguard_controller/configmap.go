@@ -21,7 +21,7 @@ import (
 //
 // These are not managed by the operator; do not attempt to reconcile or delete them.
 
-// configMap builds the ConfigMap for the clusterguard controller. The sensitive keys are left out; see sensitiveData.
+// configMap builds the ConfigMap for the clusterguard controller, without the sensitive keys.
 func (a *ClusterGuardController) configMap() *corev1.ConfigMap {
 	data := a.controllerEnv()
 	pkgcommon.SplitSensitiveEnv(data)
@@ -29,11 +29,6 @@ func (a *ClusterGuardController) configMap() *corev1.ConfigMap {
 	cm := assets.SensorConfigMap(pkgcommon.ClusterGuardControllerConfigMapName, a.cfg.InstallNamespace, pkgcommon.ClusterGuardControllerComponentName, data)
 	a.withAppLabels(cm.Labels)
 	return cm
-}
-
-// sensitiveData returns the sensitive keys of the controller configuration, which are kept in a Secret.
-func (a *ClusterGuardController) sensitiveData() map[string][]byte {
-	return pkgcommon.SplitSensitiveEnv(a.controllerEnv())
 }
 
 // controllerEnv returns the full controller environment, including the sensitive keys.
@@ -70,8 +65,7 @@ func (a *ClusterGuardController) controllerEnv() map[string]string {
 // out with.
 const configChecksumAnnotation = "checksum/config"
 
-// configChecksum hashes the desired data of both operator-managed ConfigMaps and the sensitive Secret's resourceVersion,
-// so a cluster name or credential change also rolls the pods. It never hashes the sensitive data itself.
+// configChecksum hashes the desired data of both operator-managed ConfigMaps and the sensitive Secret's resourceVersion.
 func (a *ClusterGuardController) configChecksum() string {
 	data := a.configMap().Data
 	if a.cfg.ClusterName != nil {
@@ -115,11 +109,11 @@ func (a *ClusterGuardController) reconcileConfigMap(ctx context.Context) error {
 	return a.syncConfigMap(ctx, cm, "FalconClusterGuard")
 }
 
-// reconcileSensitiveSecret syncs the Secret holding the sensitive keys and records its resourceVersion, which the
-// Deployment's config checksum includes so a credential change rolls the pods.
+// reconcileSensitiveSecret syncs the Secret holding the sensitive keys and records its resourceVersion.
 func (a *ClusterGuardController) reconcileSensitiveSecret(ctx context.Context) error {
-	version, err := k8sutils.SyncSensitiveSecret(ctx, a.r, a.r.GetK8sReader(), a.r.GetScheme(), a.cfg.Owner,
-		pkgcommon.ClusterGuardControllerConfigMapName, a.cfg.InstallNamespace, pkgcommon.ClusterGuardControllerComponentName, a.sensitiveData())
+	version, err := k8sutils.SyncSecret(ctx, a.r, a.r.GetK8sReader(), a.r.GetScheme(), a.cfg.Owner,
+		pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardControllerConfigMapName), a.cfg.InstallNamespace,
+		pkgcommon.ClusterGuardControllerComponentName, pkgcommon.SplitSensitiveEnv(a.controllerEnv()))
 	if err != nil {
 		return err
 	}

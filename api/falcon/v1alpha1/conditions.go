@@ -39,8 +39,6 @@ const (
 	ReasonConflict                string = "Conflict"
 	ReasonCertManagerNotInstalled string = "CertManagerNotInstalled"
 
-	// Reasons for credentials the operator cannot copy into the Secret it manages for a workload.
-
 	// ReasonFalconSecretNotFound means the falconSecret Secret does not exist.
 	ReasonFalconSecretNotFound string = "FalconSecretNotFound"
 	// ReasonFalconSecretInvalid means the falconSecret Secret lacks a key the workload needs.

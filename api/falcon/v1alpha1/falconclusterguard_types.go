@@ -521,9 +521,8 @@ type FalconClusterGuardSpec struct {
 	Falcon FalconClusterGuardFalconSensor `json:"falcon,omitempty"`
 
 	// FalconAPI configures connection from your local Falcon operator to CrowdStrike Falcon platform.
-	// The API client ID and secret are provided through falconSecret.
 	//
-	// When falconSecret provides them, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
+	// When configured, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
 	//
 	// If using the API is not desired, the sensor can be manually configured by setting the Image field.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Platform API Configuration",order=2
@@ -531,8 +530,7 @@ type FalconClusterGuardSpec struct {
 	FalconAPI *FalconClusterGuardFalconAPI `json:"falcon_api,omitempty"`
 
 	// FalconSecret names an existing k8s secret that provides the Falcon API client ID and secret and the provisioning
-	// token. The operator reads it on every reconcile and never copies its values into this resource.
-	// The following keys are read from the secret:
+	// token. The following keys are read from the secret:
 	//   falcon-client-id
 	//   falcon-client-secret
 	//   falcon-cid

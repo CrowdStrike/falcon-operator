@@ -21,7 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-func TestSetFinalizerDoesNotPersistInMemorySpecChanges(t *testing.T) {
+func TestSetFinalizerDoesNotPersistInjectedSpec(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	_ = falconv1alpha1.AddToScheme(scheme)
@@ -39,8 +39,9 @@ func TestSetFinalizerDoesNotPersistInMemorySpecChanges(t *testing.T) {
 	if err := c.Get(ctx, types.NamespacedName{Name: "test-fcg"}, fcg); err != nil {
 		t.Fatal(err)
 	}
-	// setFinalizer patches only metadata.finalizers, so a spec change made in memory is never written back.
-	fcg.Spec.FalconAPI.HostOverride = "in-memory.example.com"
+	// Simulate injectFalconSecretData populating credentials in memory only.
+	fcg.Spec.FalconAPI.ClientId = "injected-id"
+	fcg.Spec.FalconAPI.ClientSecret = "injected-secret"
 
 	get := func() *falconv1alpha1.FalconClusterGuard {
 		t.Helper()
@@ -61,10 +62,10 @@ func TestSetFinalizerDoesNotPersistInMemorySpecChanges(t *testing.T) {
 	if !slices.Contains(fcg.Finalizers, common.FalconFinalizer) {
 		t.Error("expected in-memory finalizers to be updated")
 	}
-	if got.Spec.FalconAPI.HostOverride != "" {
-		t.Errorf("an in-memory spec change was persisted to the CR: %+v", got.Spec.FalconAPI)
+	if got.Spec.FalconAPI.ClientId != "" || got.Spec.FalconAPI.ClientSecret != "" {
+		t.Errorf("injected credentials were persisted to the CR spec: %+v", got.Spec.FalconAPI)
 	}
-	if fcg.Spec.FalconAPI.HostOverride != "in-memory.example.com" {
+	if fcg.Spec.FalconAPI.ClientSecret != "injected-secret" {
 		t.Error("setFinalizer must not reset the in-memory spec")
 	}
 
@@ -75,8 +76,8 @@ func TestSetFinalizerDoesNotPersistInMemorySpecChanges(t *testing.T) {
 	if slices.Contains(got.Finalizers, common.FalconFinalizer) {
 		t.Errorf("expected finalizer %q to be removed, got %v", common.FalconFinalizer, got.Finalizers)
 	}
-	if got.Spec.FalconAPI.HostOverride != "" {
-		t.Errorf("an in-memory spec change was persisted to the CR: %+v", got.Spec.FalconAPI)
+	if got.Spec.FalconAPI.ClientId != "" || got.Spec.FalconAPI.ClientSecret != "" {
+		t.Errorf("injected credentials were persisted to the CR spec: %+v", got.Spec.FalconAPI)
 	}
 }
 

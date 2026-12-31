@@ -372,7 +372,7 @@ func (n *NodeSensor) cleanupDaemonSet() *appsv1.DaemonSet {
 
 // sensorCapabilities returns the capabilities for the sensor containers based on GKE configuration.
 func (n *NodeSensor) sensorCapabilities(initContainer bool) *corev1.Capabilities {
-	if n.autopilot() {
+	if n.cfg.NodeSensor.GKE.Enabled != nil && *n.cfg.NodeSensor.GKE.Enabled {
 		if initContainer {
 			return &corev1.Capabilities{
 				Add: []corev1.Capability{

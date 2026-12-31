@@ -31,9 +31,8 @@ Shared credentials:
   They are never written under falconClusterGuard: the FalconDeployment controller passes its own
   top-level values to FalconClusterGuard, and a copy there would override them.
   Credentials set inline (falcon_api.client_id, falcon_api.client_secret, and any provisioning_token
-  under falconClusterGuard) are migrated as they are, with a warning that names the fields but never
-  their values: they are stored in plain text and setting them in the resource will be deprecated in
-  an upcoming release. Move them to a Secret named by falconSecret.
+  or falcon_api under falconClusterGuard) are migrated unchanged with a warning that names the fields,
+  never their values.
 
 Cluster name:
   Every component shares falconClusterGuard.clusterName. A value already in the manifest wins,
@@ -440,55 +439,25 @@ def _promote_credentials(spec: CommentedMap, deployed: dict[str, bool], warnings
                 )
 
 
-# Credential fields that FalconClusterGuard still reads from the resource for backward compatibility. Setting them in
-# the resource will be deprecated in an upcoming release in favor of falconSecret.
-_INLINE_CREDENTIALS = (
-    ("falcon_api", "client_id", "falcon-client-id"),
-    ("falcon_api", "client_secret", "falcon-client-secret"),
-    ("falconClusterGuard.falcon", "provisioning_token", "falcon-provisioning-token"),
-    ("falconClusterGuard.controller.falcon", "provisioning_token", "falcon-provisioning-token"),
-    ("falconClusterGuard.nodeSensor.falcon", "provisioning_token", "falcon-provisioning-token"),
-)
-
-
-def _nested(spec: CommentedMap, path: str):
-    node = spec
-    for key in path.split("."):
-        if not isinstance(node, dict):
-            return None
-        node = node.get(key)
-    return node
-
-
 def _warn_inline_credentials(spec: CommentedMap, warnings: list) -> None:
-    """Warn about credentials left inline in the migrated manifest, naming the fields but never their values.
-
-    They still work, but are stored in plain text and will be deprecated in an upcoming release. With falconSecret
-    enabled, FalconClusterGuard ignores the top-level ones, while a per-component provisioning_token still overrides the
-    Secret's token.
-    """
-    found = []
-    for parent, field, key in _INLINE_CREDENTIALS:
-        section = _nested(spec, parent)
-        if isinstance(section, dict) and not _is_unset(section.get(field)):
-            found.append((f"spec.{parent}.{field}", key))
-    if not found:
-        return
-
-    falcon_secret = spec.get("falconSecret")
-    secret_enabled = isinstance(falcon_secret, dict) and falcon_secret.get("enabled") is True
-    paths = ", ".join(path for path, _ in found)
-    keys = ", ".join(dict.fromkeys(key for _, key in found))
-    if secret_enabled:
+    """Warn about credentials left inline in the migrated manifest, naming the fields but never their values."""
+    fcg = spec.get("falconClusterGuard") or {}
+    found = [
+        f"spec.{path}.{key}"
+        for path, section in (("falcon_api", spec.get("falcon_api")), ("falconClusterGuard.falcon_api", fcg.get("falcon_api")))
+        for key in ("client_id", "client_secret")
+        if isinstance(section, dict) and not _is_unset(section.get(key))
+    ]
+    for path, section in (("falconClusterGuard", fcg), ("falconClusterGuard.controller", fcg.get("controller")),
+                          ("falconClusterGuard.nodeSensor", fcg.get("nodeSensor"))):
+        falcon = section.get("falcon") if isinstance(section, dict) else None
+        if isinstance(falcon, dict) and not _is_unset(falcon.get("provisioning_token")):
+            found.append(f"spec.{path}.falcon.provisioning_token")
+    if found:
         warnings.append(
-            f"{paths} set in the manifest will be deprecated in an upcoming release and is stored in plain text; "
-            f"falconSecret is enabled, so make sure its Secret has the keys {keys} and remove the inline values "
-            f"(a per-component provisioning_token still overrides the Secret's falcon-provisioning-token)"
-        )
-    else:
-        warnings.append(
-            f"{paths} set in the manifest will be deprecated in an upcoming release and is stored in plain text; "
-            f"create a Secret with the keys {keys}, set spec.falconSecret to it, and remove the inline values"
+            f"{', '.join(found)} set in the manifest will be deprecated in an upcoming release and is stored in plain "
+            "text; move the values to a Secret named by spec.falconSecret (keys "
+            "falcon-client-id, falcon-client-secret, falcon-provisioning-token) and removing them from the manifest"
         )
 
 
@@ -1185,13 +1154,8 @@ def print_migration_preview(fd_doc: CommentedMap, output_path: str, confirm: boo
     print()
 
 
-def print_next_steps(output_path: str, input_files: list[str], inline_credentials: bool = False) -> None:
+def print_next_steps(output_path: str, input_files: list[str]) -> None:
     sep = "─" * 60
-    secret_step = (
-        "\n   The manifest still sets credentials inline, which will be deprecated in an upcoming\n"
-        "   release. Move them to a Secret and set spec.falconSecret to it; see the warnings above.\n"
-        if inline_credentials else ""
-    )
     print(f"\n{sep}")
     print("  Next steps")
     print(sep)
@@ -1199,7 +1163,7 @@ def print_next_steps(output_path: str, input_files: list[str], inline_credential
 1) Review the migrated manifest:
 
    diff {input_files[0]} {output_path}
-{secret_step}
+
 2) Deploy the new operator (if not already done):
 
    kubectl apply -f https://github.com/crowdstrike/falcon-operator/releases/latest/download/falcon-operator.yaml
@@ -1548,8 +1512,7 @@ def main() -> None:
     show_cluster_resources()
 
     if interactive:
-        print_next_steps(output_path, file_paths,
-                         inline_credentials=any("will be deprecated in an upcoming release" in w for w in warnings))
+        print_next_steps(output_path, file_paths)
 
 
 if __name__ == "__main__":

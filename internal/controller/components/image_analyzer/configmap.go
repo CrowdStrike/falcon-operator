@@ -45,7 +45,7 @@ func (ia *ImageAnalyzer) reconcileConfigMap(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
-// buildConfigMap builds the ConfigMap for the Image Analyzer. The sensitive keys are left out; see sensitiveData.
+// buildConfigMap builds the ConfigMap for the Image Analyzer, without the sensitive keys.
 func (ia *ImageAnalyzer) buildConfigMap() (*corev1.ConfigMap, error) {
 	data := ia.buildEnv()
 	pkgcommon.SplitSensitiveEnv(data)
@@ -55,16 +55,16 @@ func (ia *ImageAnalyzer) buildConfigMap() (*corev1.ConfigMap, error) {
 	return cm, nil
 }
 
-// sensitiveData returns the sensitive keys of the Image Analyzer configuration, which are kept in a Secret.
-func (ia *ImageAnalyzer) sensitiveData() map[string][]byte {
-	return pkgcommon.SplitSensitiveEnv(ia.buildEnv())
-}
-
-// reconcileSensitiveSecret syncs the Secret holding the sensitive keys and returns its resourceVersion, which
-// reconcileDeployment records on the pod template so that a credential change rolls the pods.
-func (ia *ImageAnalyzer) reconcileSensitiveSecret(ctx context.Context) (string, error) {
-	return k8sutils.SyncSensitiveSecret(ctx, ia.r, ia.r.GetK8sReader(), ia.r.GetScheme(), ia.cfg.Owner,
-		pkgcommon.FCGImageAnalyzerConfigMapName, ia.cfg.InstallNamespace, pkgcommon.FCGImageAnalyzerComponentName, ia.sensitiveData())
+// reconcileSensitiveSecret syncs the Secret holding the sensitive keys and records its resourceVersion.
+func (ia *ImageAnalyzer) reconcileSensitiveSecret(ctx context.Context) error {
+	version, err := k8sutils.SyncSecret(ctx, ia.r, ia.r.GetK8sReader(), ia.r.GetScheme(), ia.cfg.Owner,
+		pkgcommon.SensitiveSecretName(pkgcommon.FCGImageAnalyzerConfigMapName), ia.cfg.InstallNamespace,
+		pkgcommon.FCGImageAnalyzerComponentName, pkgcommon.SplitSensitiveEnv(ia.buildEnv()))
+	if err != nil {
+		return err
+	}
+	ia.sensitiveVersion = version
+	return nil
 }
 
 // buildEnv returns the full Image Analyzer environment, including the sensitive keys.

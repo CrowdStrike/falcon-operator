@@ -101,10 +101,8 @@ func updateManifestApiCreds(manifest string) {
 	}
 }
 
-// ensureFalconSecret creates the Falcon API credentials secret, and its namespace, from FALCON_CLIENT_ID and
-// FALCON_CLIENT_SECRET. It reports false without creating anything when they are not set. Applying instead of
-// creating lets every test that needs the secret call it, whichever ran before. The credentials reach kubectl through
-// its environment, never its arguments.
+// ensureFalconSecret applies the falconSecret, and its namespace, from FALCON_CLIENT_ID and FALCON_CLIENT_SECRET, and
+// reports whether they were set.
 func ensureFalconSecret() (bool, error) {
 	falconClientID, falconClientSecret := getCredentials()
 	if falconClientID == "" || falconClientSecret == "" {
@@ -213,8 +211,8 @@ func fcgBuildStage() falconv1alpha1.FalconBuildStage {
 	return falconv1alpha1.FalconBuildStage(os.Getenv("FCG_BUILD_STAGE"))
 }
 
-// loadManifest reads a manifest file, unmarshals it into the provided object, and updates credentials. A
-// FalconClusterGuard reads them from a falconSecret created here, as its samples do.
+// loadManifest reads a manifest file, unmarshals it into the provided object, and updates credentials; a
+// FalconClusterGuard is pointed at the falconSecret instead.
 func loadManifest(manifest string, obj any) error {
 	manifestPath := filepath.Join(projectDir, manifest)
 	data, err := os.ReadFile(manifestPath)
@@ -285,8 +283,7 @@ func applyManifest(obj any, namespace string) error {
 
 // applyManifestFile reads a manifest file, injects Falcon API credentials into the
 // raw YAML map (avoiding Go struct round-trip which zeroes unset enum fields), and
-// applies it via kubectl. A manifest that enables falconSecret, as the FalconClusterGuard samples do, is pointed at a
-// secret created here instead of getting inline credentials. Use this instead of loadManifest+applyManifest when the
+// applies it via kubectl. A manifest that enables falconSecret is pointed at the e2e secret instead. Use this instead of loadManifest+applyManifest when the
 // manifest contains enum fields that must not be serialized as empty strings.
 func applyManifestFile(manifest string) error {
 	manifestPath := filepath.Join(projectDir, manifest)
@@ -385,24 +382,6 @@ func nestedMap(m map[string]any, key string) map[string]any {
 		m[key] = child
 	}
 	return child
-}
-
-// applyFalconDeploymentWithFalconSecret creates the Falcon API credentials secret, applies the FalconDeployment
-// manifest, and points its falconSecret at the secret.
-func applyFalconDeploymentWithFalconSecret(manifest string) {
-	By("creating a k8s secret with Falcon API credentials")
-	_, err := ensureFalconSecret()
-	ExpectWithOffset(2, err).NotTo(HaveOccurred())
-	err = applyManifestFile(manifest)
-	ExpectWithOffset(2, err).NotTo(HaveOccurred())
-	patchCmd := exec.Command("kubectl", "patch", "falcondeployment",
-		falconDeploymentConfig.metadataName,
-		"--type=merge",
-		"--patch", fmt.Sprintf(`{"spec":{"falconSecret":{"namespace":%q,"secretName":%q}}}`,
-			falconSecretNamespace, falconSecretName),
-	)
-	_, err = utils.Run(patchCmd)
-	ExpectWithOffset(2, err).NotTo(HaveOccurred())
 }
 
 // validateDefaultValues checks that CRD schema defaults are applied correctly

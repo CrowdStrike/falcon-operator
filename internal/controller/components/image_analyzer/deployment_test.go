@@ -73,7 +73,7 @@ func newTestIA(r *fakeReconciler, owner *falconv1alpha1.FalconClusterGuard, spec
 func reconcileAndGetDeployment(t *testing.T, ia *ImageAnalyzer, r *fakeReconciler) *appsv1.Deployment {
 	t.Helper()
 	ctx := context.Background()
-	if err := ia.reconcileDeployment(ctx, "1"); err != nil {
+	if err := ia.reconcileDeployment(ctx); err != nil {
 		t.Fatalf("reconcileDeployment() error: %v", err)
 	}
 	return getDeployment(t, r)

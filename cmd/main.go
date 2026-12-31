@@ -305,9 +305,6 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "FalconDeployment")
 		os.Exit(1)
 	}
-	// A cache of every Secret, used only through secretwatch.Source, which watches their metadata: a rotation of the
-	// Secret a FalconClusterGuard's falconSecret names then reconciles it without the user labeling the Secret. The
-	// manager cache only holds labeled Secrets.
 	secretCache, err := secretwatch.New(mgr)
 	if err != nil {
 		setupLog.Error(err, "unable to create the Secret metadata cache")

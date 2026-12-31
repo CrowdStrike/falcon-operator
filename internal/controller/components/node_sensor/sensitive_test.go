@@ -59,8 +59,7 @@ func TestReconcile_ProvisioningTokenInSecretNotConfigMap(t *testing.T) {
 	}
 }
 
-// TestReconcile_SecretChangeRollsPods checks that a provisioning token change, which leaves the ConfigMap unchanged,
-// still changes the pod template so the DaemonSet rolls out the new token.
+// A provisioning token change rolls the pods.
 func TestReconcile_SecretChangeRollsPods(t *testing.T) {
 	ctx := context.Background()
 	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
@@ -100,9 +99,7 @@ func loadsSecret(envFrom []corev1.EnvFromSource, name string) bool {
 	return false
 }
 
-// TestReconcile_KeepsProvisioningTokenInConfigMapWhenSecretWriteFails covers an upgrade from an operator that kept the
-// provisioning token in the ConfigMap. Until the Secret is written, pods started from the old template only find it in
-// the ConfigMap, so a failed Secret write must leave it there.
+// The token stays in the ConfigMap until the Secret is written.
 func TestReconcile_KeepsProvisioningTokenInConfigMapWhenSecretWriteFails(t *testing.T) {
 	ctx := context.Background()
 	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{})
@@ -111,7 +108,7 @@ func TestReconcile_KeepsProvisioningTokenInConfigMapWhenSecretWriteFails(t *test
 		t.Fatalf("Reconcile() error: %v", err)
 	}
 
-	// Rewind to what an older operator left behind: the provisioning token in the ConfigMap and no Secret.
+	// Token in the ConfigMap, no Secret.
 	cmKey := types.NamespacedName{Name: pkgcommon.ClusterGuardNodeSensorConfigMapName, Namespace: testNamespace}
 	cm := &corev1.ConfigMap{}
 	if err := r.Get(ctx, cmKey, cm); err != nil {
@@ -146,8 +143,6 @@ func TestReconcile_KeepsProvisioningTokenInConfigMapWhenSecretWriteFails(t *test
 	}
 }
 
-// Catches: the Autopilot sensor container loading a Secret the WorkloadAllowlist does not list, such as one named
-// after the ConfigMap, or the token not reaching the Secret it does list.
 func TestReconcile_AutopilotWritesAndLoadsTheAllowlistedSecret(t *testing.T) {
 	ctx := context.Background()
 	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{GKE: falconv1alpha1.FalconClusterGuardAutoPilot{Enabled: boolPtr(true)}})
@@ -176,7 +171,6 @@ func TestReconcile_AutopilotWritesAndLoadsTheAllowlistedSecret(t *testing.T) {
 	}
 }
 
-// Catches: disabling the node sensor after it ran on Autopilot leaving its Secret, which holds the provisioning token.
 func TestCleanup_DeletesTheAutopilotSecret(t *testing.T) {
 	ctx := context.Background()
 	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{
@@ -196,7 +190,6 @@ func TestCleanup_DeletesTheAutopilotSecret(t *testing.T) {
 	}
 }
 
-// Catches: Cleanup deleting a Secret of the Autopilot name that the user created, which it does not control.
 func TestCleanup_KeepsAUserSecretOfTheAutopilotName(t *testing.T) {
 	ctx := context.Background()
 	r, _, n := newTestNodeSensor(t, falconv1alpha1.FalconClusterGuardNodeSpec{DisableCleanup: boolPtr(true)})
