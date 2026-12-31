@@ -58,8 +58,8 @@ The FalconDeployment Spec contains fields that are shared by all child component
 
 | CRD attributes | Description |
 | :---- | :---- |
-| falcon\_api.client\_id | Required. CrowdStrike API Client ID |
-| falcon\_api.client\_secret | Required. CrowdStrike API Client Secret |
+| falcon\_api.client\_id | CrowdStrike API Client ID for the legacy components. With `deployClusterGuard`, use [`falconSecret`](#falcon-secret-settings) instead |
+| falcon\_api.client\_secret | CrowdStrike API Client Secret for the legacy components. With `deployClusterGuard`, use [`falconSecret`](#falcon-secret-settings) instead |
 | falcon\_api.cloud\_region | CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, us-3, eu-1, us-gov-1, us-gov-2); `autodiscover` cannot be used for us-gov-1 or us-gov-2 |
 | falcon\_api.cid | (Optional) CrowdStrike Falcon CID API override;<br> Required for us-gov-2 |
 | registry.type | (Optional) Type of container registry to be used. Options: acr, ecr, gcr, crowdstrike, openshift. The `registry` settings are passed to the admission controller, image analyzer, and container sensor. FalconClusterGuard does not use them; set `falconClusterGuard.registry` instead. |
@@ -67,7 +67,7 @@ The FalconDeployment Spec contains fields that are shared by all child component
 | registry.tls.caCertificate | (Optional) CA Certificate bundle as a string or base64 encoded string |
 | registry.tls.caCertificateConfigMap | (Optional) Name of ConfigMap containing CA Certificate bundle |
 | registry.tls.insecure\_skip\_verify | (Optional) Boolean to allow pushing to docker registries over HTTPS with failed TLS verification |
-| deployClusterGuard | (Optional) Boolean to deploy Falcon Cluster Guard (combines the Cluster Guard Controller, node sensor, and optional Image Analyzer). Default: False. **Recommended over deployNodeSensor and deployAdmissionController.** |
+| deployClusterGuard | (Optional) Boolean to deploy Falcon Cluster Guard (combines the Cluster Guard Controller, node sensor, and optional Image Analyzer). Default: False. Provide the Falcon API credentials and provisioning token with [`falconSecret`](#falcon-secret-settings). **Recommended over deployNodeSensor and deployAdmissionController.** |
 | deployImageAnalyzer | (Optional) Boolean to deploy the Image Analyzer. Set to `false` with `deployClusterGuard`, and use `falconClusterGuard.imageAnalyzer.enabled` instead. Default: True |
 | deployAdmissionController | (Optional) Boolean to deploy the Admission Controller. Set to `false` with `deployClusterGuard`. Default: True |
 | deployNodeSensor | (Optional) Boolean to deploy Falcon Node Sensor. Set to `false` with `deployClusterGuard`. Default: True |
@@ -132,9 +132,11 @@ kind: FalconDeployment
 metadata:
   name: falcon-deployment
 spec:
+  falconSecret:
+    enabled: true
+    namespace: PLEASE_FILL_IN
+    secretName: PLEASE_FILL_IN
   falcon_api:
-    client_id: PLEASE_FILL_IN
-    client_secret: PLEASE_FILL_IN
     cloud_region: PLEASE_FILL_IN
   deployClusterGuard: true
   deployNodeSensor: false

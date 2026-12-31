@@ -16,15 +16,13 @@ metadata:
   name: falcon-clusterguard
 spec:
   installNamespace: falcon-system
-  falcon_api:
-    client_id: PLEASE_FILL_IN
-    client_secret: PLEASE_FILL_IN
-    cloud_region: autodiscover
-  # Use to read the Falcon API credentials, CID and provisioning token from an existing Secret.
+  # Provides the Falcon API client ID and secret, CID, and provisioning token from an existing Secret.
   falconSecret:
-    enabled: false
-    namespace: falcon-secrets
-    secretName: falcon-secret
+    enabled: true
+    namespace: PLEASE_FILL_IN
+    secretName: PLEASE_FILL_IN
+  falcon_api:
+    cloud_region: autodiscover
   registry:
     type: crowdstrike
   # Use to not discover the image from the CrowdStrike registry. version is ignored when it is set.
