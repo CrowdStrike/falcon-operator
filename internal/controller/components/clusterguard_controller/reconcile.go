@@ -24,6 +24,8 @@ type Config struct {
 type ClusterGuardController struct {
 	r   k8sutils.Reconciler
 	cfg Config
+	// sensitiveVersion is the resourceVersion of the sensitive Secret, set by reconcileSensitiveSecret.
+	sensitiveVersion string
 }
 
 // New returns a ClusterGuardController ready to reconcile.
@@ -59,7 +61,12 @@ func (a *ClusterGuardController) Reconcile(ctx context.Context) (ctrl.Result, er
 	if err := a.reconcileInstallGuardOwner(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
-	// A ConfigMap change rolls the pods through the Deployment's config checksum in reconcileDeployment.
+	// The Secret must exist before the ConfigMap loses the sensitive keys, so a pod started from the old template
+	// still finds the credentials in one of them. A change to either rolls the pods through the Deployment's config
+	// checksum.
+	if err := a.reconcileSensitiveSecret(ctx); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := a.reconcileConfigMap(ctx); err != nil {
 		return ctrl.Result{}, err
 	}

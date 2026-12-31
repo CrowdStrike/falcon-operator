@@ -250,15 +250,7 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 							},
 							Resources: resourcesAC,
 							Env:       pkgcommon.OperatorMetaEnvVars(),
-							EnvFrom: []corev1.EnvFromSource{
-								{
-									ConfigMapRef: &corev1.ConfigMapEnvSource{
-										LocalObjectReference: corev1.LocalObjectReference{
-											Name: pkgcommon.ClusterGuardControllerConfigMapName,
-										},
-									},
-								},
-							},
+							EnvFrom:   a.controllerEnvFrom(),
 							VolumeMounts: []corev1.VolumeMount{
 								{Name: "crowdstrike-falcon-vol0", MountPath: "/tmp"},
 								{Name: "crowdstrike-falcon-vol1", MountPath: "/var/private"},
@@ -314,16 +306,8 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 									Protocol:      corev1.ProtocolTCP,
 								},
 							},
-							Env: a.falconClientEnv(),
-							EnvFrom: []corev1.EnvFromSource{
-								{
-									ConfigMapRef: &corev1.ConfigMapEnvSource{
-										LocalObjectReference: corev1.LocalObjectReference{
-											Name: pkgcommon.ClusterGuardControllerConfigMapName,
-										},
-									},
-								},
-							},
+							Env:     a.falconClientEnv(),
+							EnvFrom: a.controllerEnvFrom(),
 							VolumeMounts: []corev1.VolumeMount{
 								{Name: "crowdstrike-falcon-vol0", MountPath: "/tmp"},
 								{Name: "crowdstrike-falcon-vol1", MountPath: "/var/private"},
@@ -404,15 +388,7 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 									},
 								},
 							}, pkgcommon.OperatorMetaEnvVars()...),
-							EnvFrom: []corev1.EnvFromSource{
-								{
-									ConfigMapRef: &corev1.ConfigMapEnvSource{
-										LocalObjectReference: corev1.LocalObjectReference{
-											Name: pkgcommon.ClusterGuardControllerConfigMapName,
-										},
-									},
-								},
-							},
+							EnvFrom: a.controllerEnvFrom(),
 							VolumeMounts: []corev1.VolumeMount{
 								{Name: "crowdstrike-falcon-vol0", MountPath: "/tmp"},
 								{Name: "crowdstrike-falcon-vol1", MountPath: "/var/private"},
@@ -453,6 +429,19 @@ func (a *ClusterGuardController) Deployment() *appsv1.Deployment {
 				},
 			},
 		},
+	}
+}
+
+// controllerEnvFrom returns the envFrom sources every container uses to load the controller configuration: the
+// ConfigMap and the Secret holding its sensitive keys.
+func (a *ClusterGuardController) controllerEnvFrom() []corev1.EnvFromSource {
+	return []corev1.EnvFromSource{
+		{
+			ConfigMapRef: &corev1.ConfigMapEnvSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: pkgcommon.ClusterGuardControllerConfigMapName},
+			},
+		},
+		pkgcommon.SensitiveEnvFrom(pkgcommon.ClusterGuardControllerConfigMapName),
 	}
 }
 
@@ -612,6 +601,14 @@ func (a *ClusterGuardController) reconcileDeployment(ctx context.Context) error 
 						"old", existingContainer.StartupProbe.ProbeHandler.HTTPGet.Port,
 						"new", container.StartupProbe.ProbeHandler.HTTPGet.Port)
 					existingContainer.StartupProbe.ProbeHandler.HTTPGet.Port = container.StartupProbe.ProbeHandler.HTTPGet.Port
+					updated = true
+				}
+
+				if !equality.Semantic.DeepEqual(container.EnvFrom, existingContainer.EnvFrom) {
+					a.r.GetLog().V(1).Info("Updating FalconClusterGuard Deployment: container envFrom changed",
+						"container", container.Name,
+						"old", existingContainer.EnvFrom, "new", container.EnvFrom)
+					existingContainer.EnvFrom = container.EnvFrom
 					updated = true
 				}
 

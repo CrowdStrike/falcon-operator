@@ -986,6 +986,7 @@ func ImageAnalyzerDeploymentFromConfig(
 										},
 									},
 								},
+								common.SensitiveEnvFrom(configMapName),
 							},
 							VolumeMounts: volumeMounts,
 						},

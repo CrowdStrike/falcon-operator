@@ -40,12 +40,15 @@ func (ia *ImageAnalyzer) deployment() (*appsv1.Deployment, error) {
 	return dep, nil
 }
 
-func (ia *ImageAnalyzer) reconcileDeployment(ctx context.Context) error {
+// reconcileDeployment creates or updates the Deployment. sensitiveVersion is the resourceVersion of the sensitive
+// Secret, recorded on the pod template so that a credential change rolls the pods.
+func (ia *ImageAnalyzer) reconcileDeployment(ctx context.Context, sensitiveVersion string) error {
 	log := ia.r.GetLog()
 	dep, err := ia.deployment()
 	if err != nil {
 		return err
 	}
+	k8sutils.SetSensitiveVersion(&dep.Spec.Template, sensitiveVersion)
 
 	// Inject operator proxy env vars into the desired spec containers before create/update.
 	if len(proxy.ReadProxyVarsFromEnv()) > 0 {
@@ -82,6 +85,18 @@ func (ia *ImageAnalyzer) reconcileDeployment(ctx context.Context) error {
 			log.V(1).Info("Updating FCG Image Analyzer Deployment: container ImagePullPolicy changed",
 				"old", existingContainer.ImagePullPolicy, "new", container.ImagePullPolicy)
 			existingContainer.ImagePullPolicy = container.ImagePullPolicy
+			updated = true
+		}
+
+		if !equality.Semantic.DeepEqual(container.EnvFrom, existingContainer.EnvFrom) {
+			log.V(1).Info("Updating FCG Image Analyzer Deployment: container envFrom changed",
+				"old", existingContainer.EnvFrom, "new", container.EnvFrom)
+			existingContainer.EnvFrom = container.EnvFrom
+			updated = true
+		}
+
+		if k8sutils.SetSensitiveVersion(&existing.Spec.Template, sensitiveVersion) {
+			log.V(1).Info("Updating FCG Image Analyzer Deployment: sensitive Secret changed")
 			updated = true
 		}
 

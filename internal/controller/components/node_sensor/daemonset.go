@@ -164,6 +164,7 @@ func (n *NodeSensor) daemonSet() (*appsv1.DaemonSet, error) {
 				}, pkgcommon.OperatorMetaEnvVars()...),
 				EnvFrom: []corev1.EnvFromSource{
 					{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: pkgcommon.ClusterGuardNodeSensorConfigMapName}}},
+					pkgcommon.SecretEnvFrom(n.secretName()),
 				},
 				VolumeMounts: []corev1.VolumeMount{
 					{Name: "cs-config", MountPath: pkgcommon.FalconConfigDir},
@@ -256,7 +257,7 @@ func (n *NodeSensor) daemonSet() (*appsv1.DaemonSet, error) {
 					Labels: podLabels,
 					Annotations: map[string]string{
 						pkgcommon.FalconContainerInjection: "disabled",
-						"checksum/config":                  pkgcommon.ConfigMapChecksum(n.configMap()),
+						"checksum/config":                  n.configChecksum(),
 					},
 				},
 				Spec: podSpec,
@@ -371,7 +372,7 @@ func (n *NodeSensor) cleanupDaemonSet() *appsv1.DaemonSet {
 
 // sensorCapabilities returns the capabilities for the sensor containers based on GKE configuration.
 func (n *NodeSensor) sensorCapabilities(initContainer bool) *corev1.Capabilities {
-	if n.cfg.NodeSensor.GKE.Enabled != nil && *n.cfg.NodeSensor.GKE.Enabled {
+	if n.autopilot() {
 		if initContainer {
 			return &corev1.Capabilities{
 				Add: []corev1.Capability{

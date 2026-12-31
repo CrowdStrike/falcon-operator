@@ -12,9 +12,24 @@ import (
 	"k8s.io/client-go/util/retry"
 )
 
-// configMap builds the ConfigMap for the node sensor.
+// configMap builds the ConfigMap for the node sensor. The sensitive keys are left out; see sensitiveData.
 // The name is a fixed cluster-wide constant — see rbac.go serviceAccount() for rationale.
 func (n *NodeSensor) configMap() *corev1.ConfigMap {
+	data := n.sensorEnv()
+	pkgcommon.SplitSensitiveEnv(data)
+
+	cm := assets.SensorConfigMap(pkgcommon.ClusterGuardNodeSensorConfigMapName, n.cfg.InstallNamespace, pkgcommon.ClusterGuardComponentName, data)
+	n.withAppLabels(cm.Labels, pkgcommon.ClusterGuardNodeSensorAppName)
+	return cm
+}
+
+// sensitiveData returns the sensitive keys of the node sensor configuration, which are kept in a Secret.
+func (n *NodeSensor) sensitiveData() map[string][]byte {
+	return pkgcommon.SplitSensitiveEnv(n.sensorEnv())
+}
+
+// sensorEnv returns the full node sensor environment, including the sensitive keys.
+func (n *NodeSensor) sensorEnv() map[string]string {
 	// Start with sensor environment variables from the Falcon sensor config
 	data := pkgcommon.MakeSensorEnvMap(n.cfg.Falcon)
 
@@ -35,10 +50,7 @@ func (n *NodeSensor) configMap() *corev1.ConfigMap {
 	if n.cfg.Cid != "" {
 		data["FALCONCTL_OPT_CID"] = n.cfg.Cid
 	}
-
-	cm := assets.SensorConfigMap(pkgcommon.ClusterGuardNodeSensorConfigMapName, n.cfg.InstallNamespace, pkgcommon.ClusterGuardComponentName, data)
-	n.withAppLabels(cm.Labels, pkgcommon.ClusterGuardNodeSensorAppName)
-	return cm
+	return data
 }
 
 // syncConfigMap creates or updates a ConfigMap when its Data has drifted.
@@ -73,4 +85,38 @@ func (n *NodeSensor) syncConfigMap(ctx context.Context, cm *corev1.ConfigMap, lo
 func (n *NodeSensor) reconcileConfigMap(ctx context.Context) error {
 	cm := n.configMap()
 	return n.syncConfigMap(ctx, cm, "FalconClusterGuard sensor")
+}
+
+// secretName returns the name of the operator-owned Secret holding the sensitive keys split from the ConfigMap. On GKE
+// Autopilot the WorkloadAllowlist lists the sensor container's envFrom by name, so it is the name the allowlist expects
+// there.
+func (n *NodeSensor) secretName() string {
+	if n.autopilot() {
+		return pkgcommon.ClusterGuardGKEAutoPilotSecretName
+	}
+	return pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardNodeSensorConfigMapName)
+}
+
+// autopilot reports whether the node sensor runs on GKE Autopilot.
+func (n *NodeSensor) autopilot() bool {
+	return n.cfg.NodeSensor.GKE.Enabled != nil && *n.cfg.NodeSensor.GKE.Enabled
+}
+
+// reconcileSensitiveSecret syncs the Secret holding the sensitive keys and records its resourceVersion, which the
+// DaemonSet's config checksum includes so a credential change rolls the pods.
+func (n *NodeSensor) reconcileSensitiveSecret(ctx context.Context) error {
+	version, err := k8sutils.SyncSecret(ctx, n.r, n.r.GetK8sReader(), n.r.GetScheme(), n.cfg.Owner,
+		n.secretName(), n.cfg.InstallNamespace, pkgcommon.ClusterGuardComponentName, n.sensitiveData())
+	if err != nil {
+		return err
+	}
+	n.sensitiveVersion = version
+	return nil
+}
+
+// configChecksum hashes the ConfigMap data and the sensitive Secret's resourceVersion, never the sensitive data itself.
+func (n *NodeSensor) configChecksum() string {
+	cm := n.configMap()
+	cm.Data[n.secretName()+"/resourceVersion"] = n.sensitiveVersion
+	return pkgcommon.ConfigMapChecksum(cm)
 }

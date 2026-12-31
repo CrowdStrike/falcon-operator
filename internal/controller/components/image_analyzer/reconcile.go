@@ -46,6 +46,12 @@ func (ia *ImageAnalyzer) Reconcile(ctx context.Context) (ctrl.Result, error) {
 	if err := ia.reconcileClusterRoleBinding(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
+	// The Secret must exist before the ConfigMap loses the sensitive keys, so a pod started from the old template
+	// still finds the credentials in one of them.
+	sensitiveVersion, err := ia.reconcileSensitiveSecret(ctx)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	configUpdated, err := ia.reconcileConfigMap(ctx)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -59,7 +65,7 @@ func (ia *ImageAnalyzer) Reconcile(ctx context.Context) (ctrl.Result, error) {
 	if err := ia.reconcileService(ctx); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := ia.reconcileDeployment(ctx); err != nil {
+	if err := ia.reconcileDeployment(ctx, sensitiveVersion); err != nil {
 		return ctrl.Result{}, err
 	}
 

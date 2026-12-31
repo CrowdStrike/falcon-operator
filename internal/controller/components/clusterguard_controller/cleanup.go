@@ -39,6 +39,7 @@ func (a *ClusterGuardController) Cleanup(ctx context.Context) error {
 	if err := components.DeleteOwned(ctx, a.r, a.cfg.Owner,
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.ClusterGuardControllerAPICASecretName, Namespace: ns}},
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.ClusterGuardControllerConfigMapName, Namespace: ns}},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.SensitiveSecretName(pkgcommon.ClusterGuardControllerConfigMapName), Namespace: ns}},
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.FalconAdmissionClusterNameConfigMapName, Namespace: ns}},
 		&corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.ClusterGuardControllerResourceQuotaName, Namespace: ns}},
 		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: pkgcommon.ClusterGuardControllerRoleBindingName, Namespace: ns}},
