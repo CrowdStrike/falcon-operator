@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from migrate_to_clusterguard import (
     migrate, migrate_node_sensor, migrate_admission, migrate_image_analyzer,
     load_files, assemble, apply_overrides, main, _peek_ac_iar_defaults, _peek_components,
-    print_migration_preview,
+    print_migration_preview, print_next_steps,
 )
 
 
@@ -256,6 +256,97 @@ def test_container_sensor_warned_when_top_level_credentials_change():
     assert any("spec.falcon_api" in w and "falconContainerSensor" in w for w in warnings)
 
 
+def _deprecation_warnings(warnings: list) -> list:
+    return [w for w in warnings if "will be deprecated in an upcoming release" in w]
+
+
+def test_inline_credentials_warn_to_move_to_falcon_secret_without_leaking_values():
+    """Inline credentials still work, but the user is told to move them to falconSecret."""
+    spec, warnings = run("""\
+  deployNodeSensor: true
+  falconNodeSensor:
+    falcon_api:
+      client_id: inline-id-value
+      client_secret: inline-secret-value
+    falcon:
+      provisioning_token: abcd1234
+""")
+    # The values are migrated unchanged, so the result keeps working.
+    assert spec["falcon_api"]["client_secret"] == "inline-secret-value"
+    assert spec["falconClusterGuard"]["falcon"]["provisioning_token"] == "abcd1234"
+
+    deprecations = _deprecation_warnings(warnings)
+    assert len(deprecations) == 1
+    w = deprecations[0]
+    for field in ("spec.falcon_api.client_id", "spec.falcon_api.client_secret", "spec.falconClusterGuard.falcon.provisioning_token"):
+        assert field in w
+    for key in ("falcon-client-id", "falcon-client-secret", "falcon-provisioning-token"):
+        assert key in w
+    assert "spec.falconSecret" in w
+    assert not any(v in x for x in warnings for v in ("inline-id-value", "inline-secret-value", "abcd1234"))
+
+
+def test_inline_credentials_with_falcon_secret_enabled_warn_to_remove_them():
+    _, warnings = run("""\
+  falconSecret:
+    enabled: true
+    namespace: falcon-secrets
+    secretName: falcon-secret
+  falcon_api:
+    client_secret: inline-secret-value
+  deployNodeSensor: true
+""")
+    deprecations = _deprecation_warnings(warnings)
+    assert len(deprecations) == 1
+    assert "falconSecret is enabled" in deprecations[0]
+    assert "remove the inline values" in deprecations[0]
+    assert "inline-secret-value" not in deprecations[0]
+
+
+def test_per_component_provisioning_token_is_named():
+    _, warnings = run("""\
+  deployNodeSensor: true
+  falconClusterGuard:
+    nodeSensor:
+      falcon:
+        provisioning_token: abcd1234
+""")
+    deprecations = _deprecation_warnings(warnings)
+    assert len(deprecations) == 1
+    assert "spec.falconClusterGuard.nodeSensor.falcon.provisioning_token" in deprecations[0]
+
+
+def test_falcon_secret_only_has_no_deprecation_warning():
+    _, warnings = run("""\
+  falconSecret:
+    enabled: true
+    namespace: falcon-secrets
+    secretName: falcon-secret
+  falcon_api:
+    cloud_region: us-1
+  deployNodeSensor: true
+""")
+    assert not _deprecation_warnings(warnings)
+
+
+def test_credentials_of_undeployed_component_are_not_named():
+    """Credentials dropped with an undeployed component never reach the migrated manifest."""
+    _, warnings = run("""\
+  deployAdmissionController: false
+  falconAdmission:
+    falcon_api:
+      client_id: unused
+""")
+    assert not _deprecation_warnings(warnings)
+
+
+def test_next_steps_mention_inline_credentials(capsys):
+    print_next_steps("out.yaml", ["in.yaml"], inline_credentials=True)
+    assert "falconSecret" in capsys.readouterr().out
+    print_next_steps("out.yaml", ["in.yaml"])
+    assert "falconSecret" not in capsys.readouterr().out
+
+
 def test_falcon_merged_key_by_key_skipping_crd_defaults():
     """Exported manifests always contain falcon.apd: false and falcon.trace: none."""
     spec, warnings = run("""\
@@ -313,7 +404,8 @@ def test_admission_falcon_overrides_only_differing_keys():
     fcg = spec["falconClusterGuard"]
     assert fcg["falcon"] == {"trace": "debug", "tags": ["shared"], "billing": "metered"}
     assert fcg["controller"]["falcon"] == {"provisioning_token": "abcd1234", "trace": "none"}
-    assert not any("falcon." in w for w in warnings)
+    # The inline token only draws the deprecation warning, not a merge conflict.
+    assert not any("falcon." in w for w in warnings if w not in _deprecation_warnings(warnings))
 
 
 def test_admission_falcon_unset_trace_keeps_crd_default():
@@ -442,7 +534,8 @@ def test_fd_falcon_api_matching_sub_spec_no_warning():
     falcon_api:
       client_id: same
 """)
-    assert not any("falcon_api" in w for w in warnings)
+    # The inline client_id only draws the deprecation warning, not a merge conflict.
+    assert not any("falcon_api" in w for w in warnings if w not in _deprecation_warnings(warnings))
 
 
 def test_node_sensor_falcon_promoted():
