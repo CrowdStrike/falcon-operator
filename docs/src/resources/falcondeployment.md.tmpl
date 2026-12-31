@@ -54,14 +54,13 @@ This streamlined process allows for easier management, updates, and scaling of y
 
 ### Configure Falcon components in the single manifest
 
-The FalconDeployment Spec contains fields that are shared by all child components, such as `falcon_api` for configuring Falcon API credentials, as well as fields that enable and optionally configure individual child component settings. For example, when `deployNodeSensor` is `true`, the Falcon Operator deploys the FalconNodeSensor resource using its default settings merged with the settings under falconNodeSensor. The value of falconNodeSensor matches the FalconNodeSensor Spec.
+The FalconDeployment Spec contains fields that are shared by all child components, such as `falcon_api` and `falconSecret` for connecting to the Falcon platform, as well as fields that enable and optionally configure individual child component settings. For example, when `deployNodeSensor` is `true`, the Falcon Operator deploys the FalconNodeSensor resource using its default settings merged with the settings under falconNodeSensor. The value of falconNodeSensor matches the FalconNodeSensor Spec.
 
 | CRD attributes | Description |
 | :---- | :---- |
-| falcon\_api.client\_id | CrowdStrike API Client ID for the legacy components. With `deployClusterGuard`, use [`falconSecret`](#falcon-secret-settings) instead |
-| falcon\_api.client\_secret | CrowdStrike API Client Secret for the legacy components. With `deployClusterGuard`, use [`falconSecret`](#falcon-secret-settings) instead |
 | falcon\_api.cloud\_region | CrowdStrike cloud region (allowed values: autodiscover, us-1, us-2, us-3, eu-1, us-gov-1, us-gov-2); `autodiscover` cannot be used for us-gov-1 or us-gov-2 |
 | falcon\_api.cid | (Optional) CrowdStrike Falcon CID API override;<br> Required for us-gov-2 |
+| falconSecret | (Optional) The k8s secret with the Falcon API client ID and secret and the provisioning token, passed to every component. See [Falcon Secret Settings](#falcon-secret-settings) |
 | registry.type | (Optional) Type of container registry to be used. Options: acr, ecr, gcr, crowdstrike, openshift. The `registry` settings are passed to the admission controller, image analyzer, and container sensor. FalconClusterGuard does not use them; set `falconClusterGuard.registry` instead. |
 | registry.acr\_name | (Optional) (Azure only) Name of the Azure Container Registry for Falcon Container push |
 | registry.tls.caCertificate | (Optional) CA Certificate bundle as a string or base64 encoded string |
@@ -95,28 +94,40 @@ Each component chooses its image in the order described in the "Image selection 
 | falconSecret.namespace  | Required if `enabled: true`; k8s namespace with relevant k8s secret                            |
 | falconSecret.secretName | Required if `enabled: true`; name of k8s secret with sensitive Falcon API and sensor values    |
 
-Falcon secret settings are used to read the following sensitive Falcon API and sensor values from an existing k8s secret on your cluster.
-
-> [!IMPORTANT]
-> When Falcon Secret is enabled, ALL spec parameters in the list of [secret keys](#secret-keys) will be overwritten.
-> If a key/value does not exist in your k8s secret, the value will be overwritten as an empty string.
+Falcon secret settings are used to read the following sensitive Falcon API and sensor values from an existing k8s secret on your cluster. The FalconDeployment passes `falconSecret` to every component it deploys.
 
 ##### Secret Keys
-| Secret Key                | Description                                |
-|:--------------------------|:-------------------------------------------|
-| falcon-client-id          | Replaces `falcon_api.client_id`            |
-| falcon-client-secret      | Replaces `falcon_api.client_secret`        |
-| falcon-cid                | Replaces `falcon_api.cid` and `falcon.cid` |
-| falcon-provisioning-token | Replaces `falcon.provisioning_token`       |
+| Secret Key                | Description                                                                                         |
+|:--------------------------|:----------------------------------------------------------------------------------------------------|
+| falcon-client-id          | CrowdStrike API Client ID                                                                           |
+| falcon-client-secret      | CrowdStrike API Client Secret                                                                       |
+| falcon-cid                | (optional) CrowdStrike Falcon CID; when present it takes precedence over `falcon_api.cid` and `falcon.cid` |
+| falcon-provisioning-token | (optional) Installation token that prevents unauthorized hosts from being added to your CID         |
 
-Example of creating k8s secret with sensitive Falcon values:
-```bash
-kubectl create secret generic falcon-secrets -n $FALCON_SECRET_NAMESPACE \
+Create the secret before you apply the FalconDeployment:
+```sh
+kubectl create namespace falcon-secrets
+kubectl create secret generic falcon-secret -n falcon-secrets \
 --from-literal=falcon-client-id=$FALCON_CLIENT_ID \
 --from-literal=falcon-client-secret=$FALCON_CLIENT_SECRET \
 --from-literal=falcon-cid=$FALCON_CID \
 --from-literal=falcon-provisioning-token=$FALCON_PROVISIONING_TOKEN
 ```
+
+##### Verify
+```sh
+kubectl get secret falcon-secret -n falcon-secrets -o jsonpath='{.data}' | jq 'keys'
+```
+Expected output: a list that includes `falcon-client-id` and `falcon-client-secret`.
+
+##### Moving from credentials set in the resource
+> [!WARNING]
+> Setting the Falcon API client ID and secret or the provisioning token directly in the FalconDeployment is supported only for backward compatibility and will be deprecated in an upcoming release. Those values are stored in plain text in the resource. When they are set in the FalconDeployment's `falcon_api`, or in `falconClusterGuard` with `deployClusterGuard: true`, the operator emits a `DeprecatedInlineValue` Warning event that names the fields, but never their values. Move them to a [Falcon Secret](#falcon-secret-settings), then remove them from the resource.
+
+```sh
+kubectl get events -A --field-selector reason=DeprecatedInlineValue
+```
+Expected output after the move: `No resources found`.
 
 ### Example Configurations
 
@@ -159,9 +170,11 @@ kind: FalconDeployment
 metadata:
   name: falcon-deployment
 spec:
+  falconSecret:
+    enabled: true
+    namespace: PLEASE_FILL_IN
+    secretName: PLEASE_FILL_IN
   falcon_api:
-    client_id: PLEASE_FILL_IN
-    client_secret: PLEASE_FILL_IN
     cloud_region: PLEASE_FILL_IN
   deployAdmissionController: false
   deployNodeSensor: true
@@ -191,9 +204,11 @@ kind: FalconDeployment
 metadata:
   name: falcon-deployment
 spec:
+  falconSecret:
+    enabled: true
+    namespace: PLEASE_FILL_IN
+    secretName: PLEASE_FILL_IN
   falcon_api:
-    client_id: PLEASE_FILL_IN
-    client_secret: PLEASE_FILL_IN
     cloud_region: PLEASE_FILL_IN
   registry:
     type: acr
