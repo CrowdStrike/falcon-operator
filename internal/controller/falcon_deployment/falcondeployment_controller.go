@@ -42,10 +42,10 @@ type FalconDeploymentReconciler struct {
 	deprecations k8sutils.DeprecationWarner
 }
 
-// warnDeprecatedClusterGuardFields warns about credentials set inline in the FalconDeployment spec that reach the
+// warnDeprecatedFields warns about credentials set inline in the FalconDeployment spec, including those that reach the
 // FalconClusterGuard it creates, which does not warn itself.
-func (r *FalconDeploymentReconciler) warnDeprecatedClusterGuardFields(log logr.Logger, fd *falconv1alpha1.FalconDeployment) {
-	fields := k8sutils.FalconDeploymentClusterGuardInlineSecretFields(&fd.Spec)
+func (r *FalconDeploymentReconciler) warnDeprecatedFields(log logr.Logger, fd *falconv1alpha1.FalconDeployment) {
+	fields := k8sutils.FalconDeploymentInlineSecretFields(&fd.Spec)
 	if r.deprecations.Warn(r.Recorder, fd, fields) {
 		log.Info("WARNING: "+k8sutils.DeprecationMessage(fields), "fields", fields)
 	}
@@ -100,7 +100,7 @@ func (r *FalconDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, err
 	}
 
-	r.warnDeprecatedClusterGuardFields(log, falconDeployment)
+	r.warnDeprecatedFields(log, falconDeployment)
 
 	// Let's just set the status as Unknown when no status is available
 	if len(falconDeployment.Status.Conditions) == 0 {
@@ -129,7 +129,7 @@ func (r *FalconDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	if falconDeployment.Spec.FalconAPI != nil {
-		cloud, err := falconDeployment.Spec.FalconAPI.FalconCloudWithSecret(ctx, r.Reader, falconDeployment.Spec.FalconSecret)
+		cloud, err := falconDeployment.Spec.FalconAPI.API().FalconCloudWithSecret(ctx, r.Reader, falconDeployment.Spec.FalconSecret)
 		if err != nil {
 			log.Error(err, "Failed to get Cloud Region")
 			return ctrl.Result{}, err
@@ -225,7 +225,7 @@ func (r *FalconDeploymentReconciler) reconcileAdmissionController(ctx context.Co
 
 	if *falconDeployment.Spec.DeployAdmissionController {
 		newFalconAdmission := &falconv1alpha1.FalconAdmission{}
-		newFalconAdmission.Spec.FalconAPI = falconDeployment.Spec.FalconAPI
+		newFalconAdmission.Spec.FalconAPI = falconDeployment.Spec.FalconAPI.API()
 		newFalconAdmission.Spec.Registry = falconDeployment.Spec.Registry
 		newFalconAdmission.Spec.FalconSecret = falconDeployment.Spec.FalconSecret
 		newFalconAdmission.ObjectMeta = metav1.ObjectMeta{
@@ -291,7 +291,7 @@ func (r *FalconDeploymentReconciler) reconcileNodeSensor(ctx context.Context, lo
 
 	if *falconDeployment.Spec.DeployNodeSensor {
 		newNodeSensor := &falconv1alpha1.FalconNodeSensor{}
-		newNodeSensor.Spec.FalconAPI = falconDeployment.Spec.FalconAPI
+		newNodeSensor.Spec.FalconAPI = falconDeployment.Spec.FalconAPI.API()
 		newNodeSensor.Spec.FalconSecret = falconDeployment.Spec.FalconSecret
 		newNodeSensor.ObjectMeta = metav1.ObjectMeta{
 			Name:      "falcon-node-sensor",
@@ -380,7 +380,7 @@ func (r *FalconDeploymentReconciler) reconcileImageAnalyzer(ctx context.Context,
 
 	if *falconDeployment.Spec.DeployImageAnalyzer {
 		newImageAnalyzer := &falconv1alpha1.FalconImageAnalyzer{}
-		newImageAnalyzer.Spec.FalconAPI = falconDeployment.Spec.FalconAPI
+		newImageAnalyzer.Spec.FalconAPI = falconDeployment.Spec.FalconAPI.API()
 		newImageAnalyzer.Spec.Registry = falconDeployment.Spec.Registry
 		newImageAnalyzer.Spec.FalconSecret = falconDeployment.Spec.FalconSecret
 		newImageAnalyzer.ObjectMeta = metav1.ObjectMeta{
@@ -444,7 +444,7 @@ func (r *FalconDeploymentReconciler) reconcileContainerSensor(ctx context.Contex
 
 	if *falconDeployment.Spec.DeployContainerSensor {
 		newContainerSensor := &falconv1alpha1.FalconContainer{}
-		newContainerSensor.Spec.FalconAPI = falconDeployment.Spec.FalconAPI
+		newContainerSensor.Spec.FalconAPI = falconDeployment.Spec.FalconAPI.API()
 		newContainerSensor.Spec.Registry = falconDeployment.Spec.Registry
 		newContainerSensor.Spec.FalconSecret = falconDeployment.Spec.FalconSecret
 		newContainerSensor.ObjectMeta = metav1.ObjectMeta{

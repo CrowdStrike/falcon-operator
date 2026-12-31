@@ -141,7 +141,7 @@ var _ = Describe("FalconDeployment Controller", func() {
 						Namespace: falconDeploymentNamespace.Name,
 					},
 					Spec: falconv1alpha1.FalconDeploymentSpec{
-						FalconAPI:             &mockFalconAPI,
+						FalconAPI:             (*falconv1alpha1.FalconDeploymentFalconAPI)(&mockFalconAPI),
 						Registry:              defaultRegistry,
 						FalconSecret:          topLevelFalconSecret,
 						DeployContainerSensor: &deployContainerSensor,
@@ -242,7 +242,7 @@ var _ = Describe("FalconDeployment Controller", func() {
 						Namespace: falconDeploymentOverrideNamespace.Name,
 					},
 					Spec: falconv1alpha1.FalconDeploymentSpec{
-						FalconAPI:             &mockFalconAPI,
+						FalconAPI:             (*falconv1alpha1.FalconDeploymentFalconAPI)(&mockFalconAPI),
 						Registry:              defaultRegistry,
 						DeployContainerSensor: &deployContainerSensor,
 						FalconAdmission: falconv1alpha1.FalconAdmissionSpec{

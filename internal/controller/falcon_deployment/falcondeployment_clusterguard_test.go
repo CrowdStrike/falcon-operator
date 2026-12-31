@@ -143,7 +143,7 @@ var _ = Describe("FalconDeployment FalconClusterGuard ownership", func() {
 		reconciler.Recorder = recorder
 
 		fd := newFalconDeployment("fd-inline-creds", true)
-		fd.Spec.FalconAPI = &falconv1alpha1.FalconAPI{
+		fd.Spec.FalconAPI = &falconv1alpha1.FalconDeploymentFalconAPI{
 			CloudRegion: "us-2", ClientId: "inline-client-id-value", ClientSecret: "inline-client-secret-value",
 			CID: ptr.To("11111111111111111111111111111111-11"),
 		}
@@ -171,12 +171,28 @@ var _ = Describe("FalconDeployment FalconClusterGuard ownership", func() {
 		Expect(event).NotTo(ContainSubstring("0000ffff"))
 	})
 
+	It("warns about inline top-level credentials without deployClusterGuard", func() {
+		recorder := events.NewFakeRecorder(10)
+		reconciler.Recorder = recorder
+
+		fd := newFalconDeployment("fd-legacy-inline", false)
+		fd.Spec.FalconAPI = &falconv1alpha1.FalconDeploymentFalconAPI{CloudRegion: "us-2", ClientSecret: "inline-client-secret-value"}
+		Expect(k8sClient.Update(ctx, fd)).To(Succeed())
+		reconcileFD(fd)
+
+		Expect(recorder.Events).To(HaveLen(1))
+		event := <-recorder.Events
+		Expect(event).To(ContainSubstring("spec.falcon_api.client_secret"))
+		Expect(event).NotTo(ContainSubstring("falconClusterGuard"))
+		Expect(event).NotTo(ContainSubstring("inline-client-secret-value"))
+	})
+
 	It("does not warn about a FalconDeployment that uses only falconSecret", func() {
 		recorder := events.NewFakeRecorder(10)
 		reconciler.Recorder = recorder
 
 		fd := newFalconDeployment("fd-secret-only", true)
-		fd.Spec.FalconAPI = &falconv1alpha1.FalconAPI{CloudRegion: "us-2"}
+		fd.Spec.FalconAPI = &falconv1alpha1.FalconDeploymentFalconAPI{CloudRegion: "us-2"}
 		Expect(k8sClient.Update(ctx, fd)).To(Succeed())
 		reconcileFD(fd)
 

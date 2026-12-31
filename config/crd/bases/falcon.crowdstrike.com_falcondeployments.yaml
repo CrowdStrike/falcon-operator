@@ -93,8 +93,9 @@ spec:
               falcon_api:
                 description: |-
                   FalconAPI configures connection from your local Falcon operator to CrowdStrike Falcon platform.
+                  The API client ID and secret are provided through falconSecret.
 
-                  When configured, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
+                  When falconSecret provides them, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
 
                   If using the API is not desired, the sensor can be manually configured.
                 properties:
@@ -104,10 +105,12 @@ spec:
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                     type: string
                   client_id:
-                    description: Falcon OAuth2 API Client ID
+                    description: Will be deprecated in an upcoming release; use falconSecret
+                      (falcon-client-id) instead.
                     type: string
                   client_secret:
-                    description: Falcon OAuth2 API Client Secret
+                    description: Will be deprecated in an upcoming release; use falconSecret
+                      (falcon-client-secret) instead.
                     type: string
                   cloud_region:
                     default: autodiscover

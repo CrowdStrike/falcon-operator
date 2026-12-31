@@ -7,6 +7,38 @@ import (
 // EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
 // NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
 
+// FalconDeploymentFalconAPI configures how your local Falcon operator reaches the CrowdStrike Falcon platform for every
+// component the FalconDeployment creates. The API client ID and secret are provided through falconSecret.
+//
+// It has the fields of FalconAPI in the same order, so API can convert between them: the components share one value,
+// as they did when the field was a FalconAPI.
+type FalconDeploymentFalconAPI struct {
+	// Cloud Region defines CrowdStrike Falcon Cloud Region to which the operator will connect and register.
+	// +kubebuilder:validation:Enum=autodiscover;us-1;us-2;us-3;eu-1;us-gov-1;us-gov-2
+	// +kubebuilder:default=autodiscover
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="CrowdStrike Falcon Cloud Region",order=3
+	CloudRegion string `json:"cloud_region,omitempty"`
+
+	// Will be deprecated in an upcoming release; use falconSecret (falcon-client-id) instead.
+	ClientId string `json:"client_id,omitempty"`
+
+	// Will be deprecated in an upcoming release; use falconSecret (falcon-client-secret) instead.
+	ClientSecret string `json:"client_secret,omitempty"`
+
+	// Falcon Customer ID (CID) Override (optional, default is derived from the API Key pair)
+	// +kubebuilder:validation:Pattern="^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$"
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Customer ID (CID)",order=4
+	CID *string `json:"cid,omitempty"`
+
+	// Intentionally not exported as a resource property.
+	HostOverride string `json:"-"`
+}
+
+// API returns fa as the FalconAPI the components read, sharing its memory, or nil when fa is nil.
+func (fa *FalconDeploymentFalconAPI) API() *FalconAPI {
+	return (*FalconAPI)(fa)
+}
+
 // FalconDeploymentSpec defines the desired state of FalconDeployment
 // +k8s:openapi-gen=true
 // +kubebuilder:validation:XValidation:rule="!(has(self.deployClusterGuard) && self.deployClusterGuard) || ((has(self.deployNodeSensor) && !self.deployNodeSensor) && (has(self.deployAdmissionController) && !self.deployAdmissionController) && (has(self.deployImageAnalyzer) && !self.deployImageAnalyzer))",message="deployClusterGuard requires deployNodeSensor, deployAdmissionController, and deployImageAnalyzer to be false; use falconClusterGuard.imageAnalyzer.enabled for the image analyzer"
@@ -15,12 +47,13 @@ type FalconDeploymentSpec struct {
 	// Important: Run "make" to regenerate code after modifying this file
 
 	// FalconAPI configures connection from your local Falcon operator to CrowdStrike Falcon platform.
+	// The API client ID and secret are provided through falconSecret.
 	//
-	// When configured, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
+	// When falconSecret provides them, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
 	//
 	// If using the API is not desired, the sensor can be manually configured.
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Falcon Platform API Configuration",order=1
-	FalconAPI *FalconAPI `json:"falcon_api,omitempty"`
+	FalconAPI *FalconDeploymentFalconAPI `json:"falcon_api,omitempty"`
 
 	// Registry configures container image registry to which registry image will be pushed.
 	// +kubebuilder:default:={"type": "crowdstrike"}

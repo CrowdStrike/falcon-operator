@@ -40,13 +40,10 @@ func ClusterGuardInlineSecretFields(prefix string, spec *v1alpha1.FalconClusterG
 	return fields
 }
 
-// FalconDeploymentClusterGuardInlineSecretFields returns the paths of the credentials set in a FalconDeployment spec that
-// reach the FalconClusterGuard it creates, or none when deployClusterGuard is not set. The FalconClusterGuard does not
-// warn itself, since the user wrote the values in the FalconDeployment.
-func FalconDeploymentClusterGuardInlineSecretFields(spec *v1alpha1.FalconDeploymentSpec) []string {
-	if spec.DeployClusterGuard == nil || !*spec.DeployClusterGuard {
-		return nil
-	}
+// FalconDeploymentInlineSecretFields returns the paths of the credentials set in a FalconDeployment's own falcon_api,
+// which it passes to every component, and in falconClusterGuard when deployClusterGuard is set. The FalconClusterGuard
+// does not warn itself, since the user wrote the values in the FalconDeployment.
+func FalconDeploymentInlineSecretFields(spec *v1alpha1.FalconDeploymentSpec) []string {
 	var fields []string
 	if api := spec.FalconAPI; api != nil {
 		if api.ClientId != "" {
@@ -56,7 +53,10 @@ func FalconDeploymentClusterGuardInlineSecretFields(spec *v1alpha1.FalconDeploym
 			fields = append(fields, "spec.falcon_api.client_secret")
 		}
 	}
-	return append(fields, ClusterGuardInlineSecretFields("spec.falconClusterGuard", &spec.FalconClusterGuard)...)
+	if spec.DeployClusterGuard != nil && *spec.DeployClusterGuard {
+		fields = append(fields, ClusterGuardInlineSecretFields("spec.falconClusterGuard", &spec.FalconClusterGuard)...)
+	}
+	return fields
 }
 
 // DeprecationMessage is the warning for fields, which names the fields but never their values.

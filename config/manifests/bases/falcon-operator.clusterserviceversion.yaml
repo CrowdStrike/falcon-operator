@@ -1301,19 +1301,15 @@ spec:
         path: falconSecret.enabled
       - description: |-
           FalconAPI configures connection from your local Falcon operator to CrowdStrike Falcon platform.
+          The API client ID and secret are provided through falconSecret.
 
 
-          When configured, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
+          When falconSecret provides them, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
 
 
           If using the API is not desired, the sensor can be manually configured.
         displayName: Falcon Platform API Configuration
         path: falcon_api
-      - description: Falcon OAuth2 API Client ID
-        displayName: Client ID
-        path: falcon_api.client_id
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:password
       - description: Allow pushing to docker registries over HTTPS with failed TLS
           verification. Note that this does not affect other TLS connections.
         displayName: Skip Registry TLS Verification
@@ -1513,11 +1509,6 @@ spec:
       - description: Namespace where the Falcon k8s secret is located.
         displayName: Falcon Secret Namespace
         path: falconSecret.namespace
-      - description: Falcon OAuth2 API Client Secret
-        displayName: Client Secret
-        path: falcon_api.client_secret
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:password
       - description: Registry configures container image registry to which registry
           image will be pushed.
         displayName: Registry Configuration for FalconAdmission, FalconImageanalyzer,

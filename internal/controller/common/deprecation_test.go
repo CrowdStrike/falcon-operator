@@ -37,22 +37,28 @@ func TestClusterGuardInlineSecretFields(t *testing.T) {
 	}
 }
 
-func TestFalconDeploymentClusterGuardInlineSecretFields(t *testing.T) {
+func TestFalconDeploymentInlineSecretFields(t *testing.T) {
 	spec := &v1alpha1.FalconDeploymentSpec{
-		FalconAPI:          &v1alpha1.FalconAPI{ClientId: "id-value", ClientSecret: "secret-value"},
+		FalconAPI:          &v1alpha1.FalconDeploymentFalconAPI{ClientId: "id-value", ClientSecret: "secret-value"},
 		FalconClusterGuard: v1alpha1.FalconClusterGuardSpec{Falcon: v1alpha1.FalconClusterGuardFalconSensor{PToken: "0000ffff"}},
 	}
 
-	// Without deployClusterGuard the values reach the legacy resources only.
-	if got := FalconDeploymentClusterGuardInlineSecretFields(spec); len(got) != 0 {
-		t.Errorf("fields without deployClusterGuard = %v, want none", got)
+	// The top-level falcon_api reaches every component; falconClusterGuard only matters when it is deployed.
+	got := FalconDeploymentInlineSecretFields(spec)
+	want := []string{"spec.falcon_api.client_id", "spec.falcon_api.client_secret"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("fields without deployClusterGuard = %v, want %v", got, want)
 	}
 
 	spec.DeployClusterGuard = ptr.To(true)
-	got := FalconDeploymentClusterGuardInlineSecretFields(spec)
-	want := []string{"spec.falcon_api.client_id", "spec.falcon_api.client_secret", "spec.falconClusterGuard.falcon.provisioning_token"}
+	got = FalconDeploymentInlineSecretFields(spec)
+	want = append(want, "spec.falconClusterGuard.falcon.provisioning_token")
 	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("FalconDeploymentClusterGuardInlineSecretFields() = %v, want %v", got, want)
+		t.Errorf("fields with deployClusterGuard = %v, want %v", got, want)
+	}
+
+	if got := FalconDeploymentInlineSecretFields(&v1alpha1.FalconDeploymentSpec{}); len(got) != 0 {
+		t.Errorf("fields on an empty spec = %v, want none", got)
 	}
 }
 
