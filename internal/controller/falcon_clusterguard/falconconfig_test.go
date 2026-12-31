@@ -7,11 +7,13 @@ import (
 	"testing"
 
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
+	commonctrl "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/gofalcon/falcon"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -385,3 +387,49 @@ func TestReconcile_InlineCredentialsNeverReachAConfigMap(t *testing.T) {
 	}
 }
 
+// Catches: a user relying on inline credentials getting no notice that they are stored in plain text and will be
+// deprecated, or the notice leaking the values themselves.
+func TestReconcile_InlineCredentialsEmitDeprecationWarning(t *testing.T) {
+	const inlineToken = "0000ffff"
+	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
+		s.Falcon = falconv1alpha1.FalconClusterGuardFalconSensor{CID: ptr.To(firstCID), PToken: inlineToken}
+		s.FalconAPI = &falconv1alpha1.FalconClusterGuardFalconAPI{ClientId: testClientID, ClientSecret: testClientSecret}
+		s.NodeSensor.Falcon.PToken = inlineToken
+	})
+	recorder := events.NewFakeRecorder(10)
+	r.Recorder = recorder
+
+	reconcileFCG(t, r, c)
+	reconcileFCG(t, r, c)
+
+	if n := len(recorder.Events); n != 1 {
+		t.Fatalf("got %d events, want exactly one for the generation", n)
+	}
+	event := <-recorder.Events
+	for _, want := range []string{"Warning", commonctrl.DeprecatedInlineValueReason, "will be deprecated", "falconSecret",
+		"spec.falcon_api.client_id", "spec.falcon_api.client_secret", "spec.falcon.provisioning_token", "spec.nodeSensor.falcon.provisioning_token"} {
+		if !strings.Contains(event, want) {
+			t.Errorf("event %q does not contain %q", event, want)
+		}
+	}
+	for _, value := range []string{testClientID, testClientSecret, inlineToken} {
+		if strings.Contains(event, value) {
+			t.Errorf("event %q contains a credential value", event)
+		}
+	}
+}
+
+func TestReconcile_FalconSecretOnlyEmitsNoDeprecationWarning(t *testing.T) {
+	secret := fullFalconSecret()
+	r, c := newNodeSensorOnlyReconciler(t, func(s *falconv1alpha1.FalconClusterGuardSpec) {
+		s.FalconSecret = enabledFalconSecret(secret)
+	}, secret)
+	recorder := events.NewFakeRecorder(10)
+	r.Recorder = recorder
+
+	reconcileFCG(t, r, c)
+
+	if n := len(recorder.Events); n != 0 {
+		t.Errorf("got %d events, want none without inline credentials: %v", n, <-recorder.Events)
+	}
+}

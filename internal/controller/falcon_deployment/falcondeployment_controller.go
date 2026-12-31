@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -22,6 +23,7 @@ import (
 
 	"dario.cat/mergo"
 	falconv1alpha1 "github.com/crowdstrike/falcon-operator/api/falcon/v1alpha1"
+	k8sutils "github.com/crowdstrike/falcon-operator/internal/controller/common"
 	"github.com/crowdstrike/falcon-operator/pkg/common"
 	"github.com/crowdstrike/falcon-operator/version"
 	"github.com/go-logr/logr"
@@ -35,6 +37,18 @@ type FalconDeploymentReconciler struct {
 	Reader    client.Reader
 	Scheme    *runtime.Scheme
 	OpenShift bool
+	Recorder  events.EventRecorder
+
+	deprecations k8sutils.DeprecationWarner
+}
+
+// warnDeprecatedClusterGuardFields warns about credentials set inline in the FalconDeployment spec that reach the
+// FalconClusterGuard it creates, which does not warn itself.
+func (r *FalconDeploymentReconciler) warnDeprecatedClusterGuardFields(log logr.Logger, fd *falconv1alpha1.FalconDeployment) {
+	fields := k8sutils.FalconDeploymentClusterGuardInlineSecretFields(&fd.Spec)
+	if r.deprecations.Warn(r.Recorder, fd, fields) {
+		log.Info("WARNING: "+k8sutils.DeprecationMessage(fields), "fields", fields)
+	}
 }
 
 //+kubebuilder:rbac:groups=falcon.crowdstrike.com,resources=falcondeployments,verbs=get;list;watch;create;update;patch;delete
@@ -57,6 +71,7 @@ type FalconDeploymentReconciler struct {
 //+kubebuilder:rbac:groups="image.openshift.io",resources=imagestreams,verbs=get;list;watch;create;update;delete
 //+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=create;get;list;update;watch;delete
 //+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterrolebindings,verbs=create;get;list;update;watch;delete
+//+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -84,6 +99,8 @@ func (r *FalconDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		log.Error(err, "Failed to get FalconDeployment resource")
 		return ctrl.Result{}, err
 	}
+
+	r.warnDeprecatedClusterGuardFields(log, falconDeployment)
 
 	// Let's just set the status as Unknown when no status is available
 	if len(falconDeployment.Status.Conditions) == 0 {

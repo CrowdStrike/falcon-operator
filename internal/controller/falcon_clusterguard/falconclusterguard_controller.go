@@ -69,6 +69,7 @@ type FalconClusterGuardReconciler struct {
 	// Secret its falconSecret names is written, so a rotation reaches the pods through the operator's copies.
 	SecretCache    cache.Cache
 	secretProblems commonctrl.FalconSecretWarner
+	deprecations   commonctrl.DeprecationWarner
 	log            logr.Logger
 }
 
@@ -168,6 +169,8 @@ func (r *FalconClusterGuardReconciler) Reconcile(ctx context.Context, req ctrl.R
 	}
 
 	r.log.Info("Reconciling FalconClusterGuard")
+
+	r.warnDeprecatedFields(falconClusterGuard)
 
 	// Recorded before any status write re-fetches falconClusterGuard, so conditions never claim a newer generation than
 	// the spec read here.
@@ -569,4 +572,13 @@ func (r *FalconClusterGuardReconciler) componentResult(ctx context.Context, req 
 	}
 	sync, err := r.falconSecretReport().Synced(ctx, r.Client, req, r.log, fcg, &fcg.Status.Conditions, err)
 	return sync.Result(), err
+}
+
+// warnDeprecatedFields warns about credentials set inline in the FalconClusterGuard spec. They are still used for
+// backward compatibility, but are stored in plain text and will be deprecated in an upcoming release.
+func (r *FalconClusterGuardReconciler) warnDeprecatedFields(fcg *falconv1alpha1.FalconClusterGuard) {
+	fields := commonctrl.ClusterGuardInlineSecretFields("spec", &fcg.Spec)
+	if r.deprecations.Warn(r.Recorder, fcg, fields) {
+		r.log.Info("WARNING: "+commonctrl.DeprecationMessage(fields), "fields", fields)
+	}
 }
