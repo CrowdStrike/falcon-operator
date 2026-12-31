@@ -134,6 +134,30 @@ var _ = Describe("FalconDeployment FalconClusterGuard ownership", func() {
 		expectSuccess(fd)
 	})
 
+	// Inline credentials are kept for backward compatibility, so a FalconDeployment that has not moved to falconSecret
+	// keeps working.
+	It("passes inline credentials to the FalconClusterGuard", func() {
+		fd := newFalconDeployment("fd-inline-creds", true)
+		fd.Spec.FalconAPI = &falconv1alpha1.FalconAPI{
+			CloudRegion: "us-2", ClientId: "inline-client-id-value", ClientSecret: "inline-client-secret-value",
+			CID: ptr.To("11111111111111111111111111111111-11"),
+		}
+		fd.Spec.FalconClusterGuard.Falcon.PToken = "0000ffff"
+		Expect(k8sClient.Update(ctx, fd)).To(Succeed())
+
+		fd = reconcileFD(fd)
+		expectSuccess(fd)
+
+		fcg := &falconv1alpha1.FalconClusterGuard{}
+		Expect(k8sClient.Get(ctx, clusterGuardKey, fcg)).To(Succeed())
+		Expect(fcg.Spec.FalconAPI).NotTo(BeNil())
+		Expect(fcg.Spec.FalconAPI.CloudRegion).To(Equal("us-2"))
+		Expect(fcg.Spec.FalconAPI.ClientId).To(Equal("inline-client-id-value"))
+		Expect(fcg.Spec.FalconAPI.ClientSecret).To(Equal("inline-client-secret-value"))
+		Expect(fcg.Spec.FalconAPI.CID).To(HaveValue(Equal("11111111111111111111111111111111-11")))
+		Expect(fcg.Spec.Falcon.PToken).To(Equal("0000ffff"))
+	})
+
 	It("updates the FalconClusterGuard it controls", func() {
 		fd := reconcileFD(newFalconDeployment("fd-update", true))
 

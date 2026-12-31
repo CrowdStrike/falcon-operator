@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -330,6 +331,53 @@ var _ = Describe("FalconClusterGuard Controller", func() {
 			resource.Spec.ImageAnalyzer.VolumeSizeLimit = "50Gi"
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+		})
+	})
+
+	Context("When validating the credential fields", func() {
+		ctx := context.Background()
+
+		// Unstructured so fields left out of the manifest take their CRD defaults, as they do from kubectl apply.
+		newClusterGuard := func(name string, spec map[string]interface{}) *unstructured.Unstructured {
+			resource := &unstructured.Unstructured{Object: map[string]interface{}{"spec": spec}}
+			resource.SetGroupVersionKind(falconv1alpha1.GroupVersion.WithKind("FalconClusterGuard"))
+			resource.SetName(name)
+			return resource
+		}
+
+		It("should default internal and certManager when they are left out of the manifest", func() {
+			resource := newClusterGuard("defaults-internal-certmanager", map[string]interface{}{})
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			defer func() { Expect(k8sClient.Delete(ctx, resource)).To(Succeed()) }()
+
+			spec := resource.Object["spec"].(map[string]interface{})
+			Expect(spec).To(HaveKeyWithValue("internal", HaveKeyWithValue("buildStage", "release")))
+			Expect(spec).To(HaveKeyWithValue("certManager", HaveKeyWithValue("enabled", false)))
+		})
+
+		// The inline fields are kept for backward compatibility, so a manifest that still sets them must keep applying
+		// under strict validation, the kubectl apply default.
+		DescribeTable("should still accept inline credentials under strict validation",
+			func(name string, spec map[string]interface{}) {
+				resource := newClusterGuard(name, spec)
+				Expect(k8sClient.Create(ctx, resource, client.FieldValidation("Strict"))).To(Succeed())
+				Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+			},
+			Entry("falcon_api.client_id and client_secret", "inline-client-creds",
+				map[string]interface{}{"falcon_api": map[string]interface{}{"client_id": "id", "client_secret": "secret"}}),
+			Entry("falcon.provisioning_token", "inline-token",
+				map[string]interface{}{"falcon": map[string]interface{}{"provisioning_token": "abcd1234"}}),
+			Entry("controller.falcon.provisioning_token", "inline-controller-token",
+				map[string]interface{}{"controller": map[string]interface{}{"falcon": map[string]interface{}{"provisioning_token": "abcd1234"}}}),
+			Entry("nodeSensor.falcon.provisioning_token", "inline-node-token",
+				map[string]interface{}{"nodeSensor": map[string]interface{}{"falcon": map[string]interface{}{"provisioning_token": "abcd1234"}}}),
+		)
+
+		It("should still validate the inline provisioning token format", func() {
+			err := k8sClient.Create(ctx, newClusterGuard("inline-bad-token",
+				map[string]interface{}{"falcon": map[string]interface{}{"provisioning_token": "not-hex"}}))
+			Expect(err).To(HaveOccurred())
+			Expect(errors.IsInvalid(err)).To(BeTrue(), err.Error())
 		})
 	})
 })

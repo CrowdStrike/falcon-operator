@@ -510,7 +510,16 @@ func (r *FalconDeploymentReconciler) reconcileClusterGuard(ctx context.Context, 
 	}
 
 	newClusterGuard := &falconv1alpha1.FalconClusterGuard{}
-	newClusterGuard.SetFalconAPISpec(falconDeployment.Spec.FalconAPI.DeepCopy())
+	if fa := falconDeployment.Spec.FalconAPI; fa != nil {
+		newClusterGuard.Spec.FalconAPI = &falconv1alpha1.FalconClusterGuardFalconAPI{
+			CloudRegion:  fa.CloudRegion,
+			ClientId:     fa.ClientId,
+			ClientSecret: fa.ClientSecret,
+		}
+		if fa.CID != nil {
+			newClusterGuard.Spec.FalconAPI.CID = ptr.To(*fa.CID)
+		}
+	}
 	newClusterGuard.Spec.FalconSecret = falconDeployment.Spec.FalconSecret
 	newClusterGuard.ObjectMeta = metav1.ObjectMeta{Name: common.FalconClusterGuard}
 

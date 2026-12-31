@@ -71,6 +71,7 @@ spec:
             description: spec defines the desired state of FalconClusterGuard
             properties:
               certManager:
+                default: {}
                 description: CertManager has cert-manager issue the FalconClusterGuard
                   certificates instead of the operator.
                 properties:
@@ -205,9 +206,8 @@ spec:
                         - metered
                         type: string
                       provisioning_token:
-                        description: |-
-                          Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-                          Not replaced by the FalconSecret, which only sets the top-level provisioning token.
+                        description: Will be deprecated in an upcoming release; use
+                          falconSecret (falcon-provisioning-token) instead.
                         pattern: ^[0-9a-fA-F]{8}$
                         type: string
                       tags:
@@ -865,9 +865,8 @@ spec:
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                     type: string
                   provisioning_token:
-                    description: Installation token that prevents unauthorized hosts
-                      from being accidentally or maliciously added to your customer
-                      ID (CID).
+                    description: Will be deprecated in an upcoming release; use falconSecret
+                      (falcon-provisioning-token) instead.
                     pattern: ^[0-9a-fA-F]{8}$
                     type: string
                   tags:
@@ -891,8 +890,9 @@ spec:
               falcon_api:
                 description: |-
                   FalconAPI configures connection from your local Falcon operator to CrowdStrike Falcon platform.
+                  The API client ID and secret are provided through falconSecret.
 
-                  When configured, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
+                  When falconSecret provides them, it will pull the sensor from registry.crowdstrike.com and deploy the appropriate sensor to the cluster.
 
                   If using the API is not desired, the sensor can be manually configured by setting the Image field.
                 properties:
@@ -902,10 +902,12 @@ spec:
                     pattern: ^[0-9a-fA-F]{32}-[0-9a-fA-F]{2}$
                     type: string
                   client_id:
-                    description: Falcon OAuth2 API Client ID
+                    description: Will be deprecated in an upcoming release; use falconSecret
+                      (falcon-client-id) instead.
                     type: string
                   client_secret:
-                    description: Falcon OAuth2 API Client Secret
+                    description: Will be deprecated in an upcoming release; use falconSecret
+                      (falcon-client-secret) instead.
                     type: string
                   cloud_region:
                     default: autodiscover
@@ -931,8 +933,9 @@ spec:
                 default:
                   enabled: false
                 description: |-
-                  FalconSecret config is used to inject k8s secrets with sensitive data for the FalconAPI.
-                  The following Falcon values are supported by k8s secret injection:
+                  FalconSecret names an existing k8s secret that provides the Falcon API client ID and secret and the provisioning
+                  token. The operator reads it on every reconcile and never copies its values into this resource.
+                  The following keys are read from the secret:
                     falcon-client-id
                     falcon-client-secret
                     falcon-cid
@@ -1445,6 +1448,7 @@ spec:
                   Guard resources will be deployed
                 type: string
               internal:
+                default: {}
                 description: FalconClusterGuardInternal configures settings used for
                   internal CrowdStrike testing only
                 properties:
@@ -1556,9 +1560,8 @@ spec:
                         - metered
                         type: string
                       provisioning_token:
-                        description: |-
-                          Installation token that prevents unauthorized hosts from being accidentally or maliciously added to your customer ID (CID).
-                          Not replaced by the FalconSecret, which only sets the top-level provisioning token.
+                        description: Will be deprecated in an upcoming release; use
+                          falconSecret (falcon-provisioning-token) instead.
                         pattern: ^[0-9a-fA-F]{8}$
                         type: string
                       tags:
